@@ -39,6 +39,8 @@ Not in git (by design): `.env`, `credentials.json`, `token.json`, `*.db`, `.venv
 - Mailbox changes only after SQLite + Sheet succeed and the run had zero failures. Every change is recorded for `undo`.
 - Email text is untrusted: wrapped in `<email>` tags for Gemini, secrets redacted, `safe_cell` blocks formula injection,
   Telegram text masks codes/long numbers and scrubs the token. Bodies are never stored.
+- **Commit protocol:** stage files by name (never `git commit -a` / `git add -A`), show `git status` + `git diff --staged` to the user and wait
+  for their OK before every commit. `.claude/settings.json` forces a permission prompt on `git commit` and `git push`.
 - Never commit secrets. `.env.example` must stay blank (a real key was once nearly committed there: check `git diff` before commit;
   avoid `git commit -a` without reviewing `git status`). Tests must never use the real Sheet id.
 - Model name is config-only (`model` in config.toml); models get retired. Gemini 400/401/403/404 fail fast, 429/503 retry.
