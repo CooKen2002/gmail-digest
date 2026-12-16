@@ -41,6 +41,8 @@ def apply_rules(e: Email, x: Extraction, rules: list[dict]) -> Extraction:
     for r in rules:
         val = e.sender if r.get("field") == "sender" else e.subject
         if re.search(r["pattern"], val, re.I):
+            if not r.get("category"):  # urgency/tag-only rules are applied by the v2 engine
+                continue
             x = x.model_copy(update={"category": Category(r["category"])})
             if x.category != Category.JOBS:
                 x.jobs = []

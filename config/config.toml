@@ -7,6 +7,13 @@ gmail_query_extra = ""                # e.g. "label:inbox"
 excluded_senders = []                 # never sent to the LLM
 sheet_id = "1nK5yQUjxhdlFIl0NS0zVsQxWW2ny4vGqybN-oVh-loA"                         # Google Sheet id for upserts (empty = skip Sheets)
 
+schedule_time = "08:00"               # read by scripts\register_task.ps1
+allowlist_senders = []                # substrings of sender addresses that are never archived
+
+[telegram]                            # token + chat id go in .env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+enabled = false
+max_items = 10
+
 [mcp]
 max_apply_messages = 50
 plan_ttl_minutes = 60
@@ -49,3 +56,106 @@ field = "sender"
 pattern = "pinterest\\.com"
 category = "Notifications / Newsletters"
 clear_actions = true
+
+# ============================================================================
+# v2 definitions (used by the new pipeline; the v1 [policy] above is still active until phase 3)
+# ============================================================================
+
+# Extra tags an email may carry in addition to its single primary category.
+[tags]
+job = "contains concrete job postings"
+security = "account or security notice"
+billing = "payment, invoice or statement related"
+promo = "marketing or promotional"
+
+# Extra Gmail changes by urgency. The category label is always added by the label resolver.
+# Hard rules (in code): never archive categories with never_archive=true, starred mail, allowlisted senders.
+[actions.urgent]
+add_labels = ["STARRED", "IMPORTANT"]
+remove_labels = []
+
+[actions.normal]
+add_labels = []
+remove_labels = []
+
+[actions.noise]
+add_labels = []
+remove_labels = ["UNREAD", "INBOX"]
+
+# label = Gmail label to reuse (matched ignoring case/accents) or create under AI/.
+# aliases = other existing label names that should count as the same label (no translation is done).
+# Fields: type = text | number | date | list | url | table (table needs columns).
+[categories."Work / Action required"]
+label = "Work"
+aliases = []
+never_archive = true
+description = "A person or system needs the user to DO something non-trivial: reply, review, approve, fix, attend. Account-security alerts belong here."
+[[categories."Work / Action required".fields]]
+name = "action_items"
+type = "list"
+description = "Concrete things the user must do"
+[[categories."Work / Action required".fields]]
+name = "deadline"
+type = "date"
+description = "Deadline if stated"
+[[categories."Work / Action required".fields]]
+name = "priority"
+type = "text"
+description = "high, medium or low"
+
+[categories."Invoices / Billing"]
+label = "Invoices"
+aliases = []
+never_archive = true
+description = "Bills, receipts, payment due notices, statements."
+[[categories."Invoices / Billing".fields]]
+name = "vendor"
+type = "text"
+[[categories."Invoices / Billing".fields]]
+name = "amount"
+type = "number"
+[[categories."Invoices / Billing".fields]]
+name = "currency"
+type = "text"
+[[categories."Invoices / Billing".fields]]
+name = "due_date"
+type = "date"
+[[categories."Invoices / Billing".fields]]
+name = "invoice_no"
+type = "text"
+[[categories."Invoices / Billing".fields]]
+name = "link"
+type = "url"
+description = "Link to the invoice or payment page"
+
+[categories."Notifications / Newsletters"]
+label = "Newsletters"
+aliases = []
+description = "Automated notices, promotions, social or recommendation emails, one-time codes."
+
+[categories."Jobs / Hiring"]
+label = "Jobs"
+aliases = []
+description = "Emails whose main content is concrete job postings (role title AND a link to a specific job). Not feed posts, people-you-may-know or hiring statistics."
+[[categories."Jobs / Hiring".fields]]
+name = "jobs"
+type = "table"
+description = "Every concrete job posting in the email"
+[[categories."Jobs / Hiring".fields.columns]]
+name = "title"
+type = "text"
+[[categories."Jobs / Hiring".fields.columns]]
+name = "link"
+type = "url"
+[[categories."Jobs / Hiring".fields.columns]]
+name = "company"
+type = "text"
+[[categories."Jobs / Hiring".fields.columns]]
+name = "summary"
+type = "text"
+description = "Short description including key requirements"
+
+[categories."Personal / Other"]
+label = "Other"
+aliases = []
+description = "Person-to-person mail and anything that fits no other category."
