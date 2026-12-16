@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import email.utils
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -14,15 +15,26 @@ from .config import SCOPES, data_dir
 from .models import Email
 
 
-def get_credentials() -> Credentials:
+class ReauthRequired(RuntimeError):
+    """Token missing/expired (Testing-mode tokens last 7 days). Fix: run `gmail-digest auth`."""
+
+
+def get_credentials(interactive: bool = False) -> Credentials:
     d = data_dir()
     tok, cred = d / "token.json", d / "credentials.json"
     creds = Credentials.from_authorized_user_file(str(tok), SCOPES) if tok.exists() else None
     if creds and creds.valid:
         return creds
+    refreshed = False
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-    else:
+        try:
+            creds.refresh(Request())
+            refreshed = True
+        except RefreshError:
+            pass
+    if not refreshed:
+        if not interactive:
+            raise ReauthRequired("Google login expired or missing. Run: gmail-digest auth")
         if not cred.exists():
             raise FileNotFoundError(f"Put your OAuth client file at {cred}")
         creds = InstalledAppFlow.from_client_secrets_file(str(cred), SCOPES).run_local_server(port=0)

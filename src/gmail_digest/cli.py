@@ -34,7 +34,7 @@ def main(argv=None) -> int:
 
     if a.cmd == "auth":
         from .gmail_client import get_credentials
-        get_credentials()
+        get_credentials(interactive=True)
         print("Authorized.")
         return 0
     if a.cmd == "status":
@@ -48,11 +48,17 @@ def main(argv=None) -> int:
         return 0
 
     from .classifier import Classifier
-    from .gmail_client import GmailClient
+    from .gmail_client import GmailClient, ReauthRequired
     from .pipeline import run
     from .state import State
     s = load_settings()
-    res = run(s, GmailClient(), Classifier(s), State(), after=parse_when(a.after), before=parse_when(a.before),
+    try:
+        gmail = GmailClient()
+    except ReauthRequired as ex:
+        logging.error("REAUTH NEEDED: %s", ex)
+        print(f"ERROR: {ex}", file=sys.stderr)
+        return 2
+    res = run(s, gmail, Classifier(s), State(), after=parse_when(a.after), before=parse_when(a.before),
               apply=a.apply, dry_run=a.dry_run)
     print(f"{len(res.records)} processed, {len(res.failures)} failed, {res.applied} mutated -> {res.md_path}")
     logging.info("run %s ok=%d failed=%d applied=%d", res.run_id, len(res.records), len(res.failures), res.applied)
