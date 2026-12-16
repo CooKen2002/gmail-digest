@@ -90,5 +90,7 @@ class Classifier:
                 return self._call(e)
             except Exception as ex:  # 429, timeout, schema violation
                 last = ex
+                if getattr(ex, "code", None) in (400, 401, 403, 404):  # bad key / model / request: retrying cannot help
+                    raise RuntimeError(f"Gemini rejected the request ({ex.code}): {str(ex)[:200]}") from ex
                 time.sleep(min(2 ** attempt * 2, 30))
         raise RuntimeError(f"classification failed after {self.s.max_retries} tries: {last}")

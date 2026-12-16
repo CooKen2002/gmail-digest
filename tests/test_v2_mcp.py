@@ -95,3 +95,18 @@ def test_preview_skips_messages_gone_from_gmail(st, s):
     put(st, "1")
     p = m.preview(st, s, FakeMailbox())
     assert p["count"] == 0
+
+
+def test_classifier_fails_fast_on_rejected_key(s, monkeypatch):
+    from gmail_digest.classifier import Classifier
+    calls = []
+
+    class Rejected(Exception):
+        code = 400
+
+    c = Classifier(s)
+    monkeypatch.setattr(c, "_call", lambda e: calls.append(1) or (_ for _ in ()).throw(Rejected("API key not valid")))
+    monkeypatch.setattr("time.sleep", lambda x: calls.append("slept"))
+    with pytest.raises(RuntimeError, match="rejected"):
+        c.raw(None)
+    assert calls == [1]
