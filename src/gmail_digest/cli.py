@@ -18,6 +18,9 @@ def parse_when(s: str | None) -> int | None:
 
 def main(argv=None) -> int:
     load_dotenv(PROJECT_ROOT / ".env")
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles/pipes are often cp1252: never crash on a subject
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     logging.basicConfig(filename=data_dir() / "run.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser("gmail-digest")
