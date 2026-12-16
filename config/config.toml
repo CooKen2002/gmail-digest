@@ -1,5 +1,5 @@
 [general]
-model = "gemini-2.5-flash"      # verify current model id in Google docs before first run
+model = "gemini-3.5-flash-lite"   # per Google API error message 2026-12-16
 max_body_chars = 8000
 min_seconds_between_llm_calls = 6.5   # free tier ~10 RPM
 max_retries = 3
