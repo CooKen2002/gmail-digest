@@ -48,6 +48,7 @@ class FakeClf:
 @pytest.fixture
 def settings():
     s = load_settings()
+    s.sheet_id = ""  # tests must never touch the real Google Sheet
     return s
 
 
