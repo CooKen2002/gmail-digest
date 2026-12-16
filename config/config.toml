@@ -9,6 +9,9 @@ sheet_id = "1nK5yQUjxhdlFIl0NS0zVsQxWW2ny4vGqybN-oVh-loA"                       
 
 schedule_time = "08:00"               # read by scripts\register_task.ps1
 allowlist_senders = []                # substrings of sender addresses that are never archived
+fallback_category = "Notifications / Newsletters"   # used when a category's `requires` field is empty
+link_blocklist = ["/feed/", "/posts/", "/pulse/"]   # table rows whose url cells match are dropped
+urgent_within_days = 3                # a date field this close (or up to 30 days overdue) forces urgent
 
 [telegram]                            # token + chat id go in .env (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
 enabled = false
@@ -39,23 +42,30 @@ remove_labels = []
 add_labels = ["AI/Other"]
 remove_labels = []
 
-# Deterministic overrides (first match wins; run after the LLM). field = sender | subject
+# Deterministic overrides, run after the LLM. field = sender | subject (regex, case-insensitive).
+# Per rule you may set category, urgency, add_tags and clear_fields. For each attribute the FIRST matching
+# rule that sets it wins; tags accumulate. Mail matching a rule is never left to the LLM's opinion on that attribute.
 [[rules]]
 field = "subject"
-pattern = "verify your email|verification code|one-time|\\bOTP\\b|mã xác"
+pattern = '(?i)verify your email|verification code|one-time|\bOTP\b|mã xác'
 category = "Notifications / Newsletters"
-clear_actions = true
+urgency = "noise"
+clear_fields = ["action_items", "deadline", "priority"]
 
 [[rules]]
 field = "subject"
 pattern = "security alert|new sign-in|new login|password (was )?(changed|reset)|OAuth application|third-party .* (added|authorized)|suspicious"
 category = "Work / Action required"
+urgency = "urgent"
+add_tags = ["security"]
 
 [[rules]]
 field = "sender"
-pattern = "pinterest\\.com"
+pattern = 'pinterest\.com'
 category = "Notifications / Newsletters"
-clear_actions = true
+urgency = "noise"
+add_tags = ["promo"]
+clear_fields = ["action_items", "deadline", "priority"]
 
 # ============================================================================
 # v2 definitions (used by the new pipeline; the v1 [policy] above is still active until phase 3)
@@ -136,6 +146,7 @@ description = "Automated notices, promotions, social or recommendation emails, o
 [categories."Jobs / Hiring"]
 label = "Jobs"
 aliases = []
+requires = "jobs"   # no real posting -> falls back to fallback_category
 description = "Emails whose main content is concrete job postings (role title AND a link to a specific job). Not feed posts, people-you-may-know or hiring statistics."
 [[categories."Jobs / Hiring".fields]]
 name = "jobs"
@@ -144,9 +155,11 @@ description = "Every concrete job posting in the email"
 [[categories."Jobs / Hiring".fields.columns]]
 name = "title"
 type = "text"
+required = true
 [[categories."Jobs / Hiring".fields.columns]]
 name = "link"
 type = "url"
+required = true
 [[categories."Jobs / Hiring".fields.columns]]
 name = "company"
 type = "text"

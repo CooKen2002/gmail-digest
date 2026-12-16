@@ -77,6 +77,7 @@ class Email(BaseModel):
 class Record(BaseModel):
     email: Email
     extraction: Extraction
+    classified: dict | None = None  # v2 row for SQLite (urgency, tags, fields, rules)
 
 
 class Failure(BaseModel):

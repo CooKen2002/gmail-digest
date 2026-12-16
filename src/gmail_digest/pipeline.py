@@ -44,7 +44,9 @@ def collect(settings: Settings, gmail: GmailClient, clf: Classifier, state: Stat
             skipped.append(mid)
             continue
         try:
-            records.append(Record(email=e, extraction=clf.classify(e)))
+            c = clf.classify(e)
+            records.append(Record(email=e, extraction=c.to_legacy(),
+                                  classified=c.to_row(e, "", settings.model)))
         except Exception as ex:
             failures.append(Failure(message_id=mid, subject=e.subject, internal_ts=e.internal_ts, error=str(ex)[:300]))
     return records, failures, skipped
@@ -71,6 +73,9 @@ def run(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *
         if dry_run:
             state.finish_run(res.run_id, "dry-run", len(res.records), len(res.failures))
             return res
+        for r in res.records:  # SQLite is the source of truth; written before Sheets or any mailbox change
+            if r.classified:
+                state.upsert_message({**r.classified, "run_id": res.run_id})
         if settings.sheet_id and res.records:
             exporters.upsert_sheets(res.records, settings.sheet_id, creds or gmail.creds)
         if apply and not res.failures:

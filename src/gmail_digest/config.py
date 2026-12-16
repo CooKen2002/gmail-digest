@@ -55,6 +55,7 @@ class FieldDef:
     type: str
     description: str = ""
     columns: list["FieldDef"] = field(default_factory=list)  # only for type == "table"
+    required: bool = False  # table column: rows missing it are dropped
 
     def signature(self) -> tuple:
         return (self.type, tuple((c.name, c.type) for c in self.columns))
@@ -67,6 +68,7 @@ class CategoryDef:
     aliases: list[str] = field(default_factory=list)
     description: str = ""
     never_archive: bool = False
+    requires: str = ""  # field that must be non-empty, else the email falls back to fallback_category
     fields: list[FieldDef] = field(default_factory=list)
 
 
@@ -88,6 +90,9 @@ class Settings:
     allowlist_senders: list[str] = field(default_factory=list)  # never archived
     sheet_id: str = ""
     schedule_time: str = "08:00"
+    fallback_category: str = ""          # used when a category's required field is empty
+    link_blocklist: list[str] = field(default_factory=list)  # regexes; url cells matching them drop the row
+    urgent_within_days: int = 3          # a date field this close (or recently overdue) makes mail urgent
     max_apply_messages: int = 50
     plan_ttl_minutes: int = 60
     telegram_enabled: bool = False
@@ -124,7 +129,8 @@ def _parse_field(raw: dict, where: str, allowed: set[str], top_level: bool = Tru
         cols = [_parse_field(c, f"{where}.{name}.columns", COLUMN_TYPES, top_level=False) for c in raw_cols]
         if len({c.name for c in cols}) != len(cols):
             raise ConfigError(f"{where}.{name}: duplicate column names")
-    return FieldDef(name=name, type=typ, description=raw.get("description", ""), columns=cols)
+    return FieldDef(name=name, type=typ, description=raw.get("description", ""), columns=cols,
+                    required=bool(raw.get("required", False)))
 
 
 def _parse_categories(raw: dict) -> dict[str, CategoryDef]:
@@ -139,7 +145,8 @@ def _parse_categories(raw: dict) -> dict[str, CategoryDef]:
             raise ConfigError(f"{where}: duplicate field names")
         out[name] = CategoryDef(name=name, label=label, aliases=list(c.get("aliases", [])),
                                 description=c.get("description", ""),
-                                never_archive=bool(c.get("never_archive", False)), fields=fields)
+                                never_archive=bool(c.get("never_archive", False)),
+                                requires=c.get("requires", ""), fields=fields)
     return out
 
 
@@ -148,7 +155,20 @@ def _validate(s: Settings) -> None:
         raise ConfigError(f"general.schedule_time {s.schedule_time!r} must look like '08:00'")
     if not 1 <= s.telegram_max_items <= 20:
         raise ConfigError("telegram.max_items must be between 1 and 20")
+    if s.urgent_within_days < 0:
+        raise ConfigError("general.urgent_within_days must be >= 0")
+    for pat in s.link_blocklist:
+        try:
+            re.compile(pat)
+        except re.error as ex:
+            raise ConfigError(f"general.link_blocklist: bad regex {pat!r}: {ex}") from ex
+    all_fields = {f.name: f for c in s.categories.values() for f in c.fields}
     if s.categories:
+        if s.fallback_category and s.fallback_category not in s.categories:
+            raise ConfigError(f"general.fallback_category {s.fallback_category!r} is not a defined category")
+        for c in s.categories.values():
+            if c.requires and c.requires not in {f.name for f in c.fields}:
+                raise ConfigError(f"categories.{c.name!r}: requires {c.requires!r} is not one of its fields")
         # one global definition per field name (the AI output schema is flat across categories)
         seen: dict[str, tuple] = {}
         for c in s.categories.values():
@@ -182,6 +202,9 @@ def _validate(s: Settings) -> None:
             raise ConfigError(f"{where}: unknown category {r['category']!r}")
         if r.get("urgency") and r["urgency"] not in URGENCY_LEVELS:
             raise ConfigError(f"{where}: urgency must be one of {list(URGENCY_LEVELS)}")
+        unknown = [n for n in r.get("clear_fields", []) if n not in all_fields]
+        if unknown:
+            raise ConfigError(f"{where}: clear_fields names unknown fields {unknown}")
         bad = [t for t in r.get("add_tags", []) if t not in s.tags]
         if bad:
             raise ConfigError(f"{where}: unknown tags {bad}")
