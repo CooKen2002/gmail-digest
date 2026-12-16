@@ -22,6 +22,8 @@ ALLOWED_SYSTEM_LABELS = {"UNREAD", "STARRED", "IMPORTANT", "INBOX"}
 URGENCY_LEVELS = ("urgent", "normal", "noise")
 FIELD_TYPES = {"text", "number", "date", "list", "url", "table"}
 COLUMN_TYPES = {"text", "number", "date", "url"}
+RESERVED_LABELS = {"inbox", "spam", "trash", "sent", "drafts", "draft", "starred", "important", "unread",
+                   "chats", "snoozed", "scheduled", "all mail"}
 CORE_FIELDS = {"category", "urgency", "tags", "summary"}  # always present, not configurable
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,6 +70,7 @@ class CategoryDef:
     aliases: list[str] = field(default_factory=list)
     description: str = ""
     never_archive: bool = False
+    min_urgency: str = ""  # floor: urgency is never lowered below this (e.g. Jobs -> "normal")
     requires: str = ""  # field that must be non-empty, else the email falls back to fallback_category
     fields: list[FieldDef] = field(default_factory=list)
 
@@ -146,7 +149,7 @@ def _parse_categories(raw: dict) -> dict[str, CategoryDef]:
         out[name] = CategoryDef(name=name, label=label, aliases=list(c.get("aliases", [])),
                                 description=c.get("description", ""),
                                 never_archive=bool(c.get("never_archive", False)),
-                                requires=c.get("requires", ""), fields=fields)
+                                min_urgency=c.get("min_urgency", ""), requires=c.get("requires", ""), fields=fields)
     return out
 
 
@@ -167,6 +170,10 @@ def _validate(s: Settings) -> None:
         if s.fallback_category and s.fallback_category not in s.categories:
             raise ConfigError(f"general.fallback_category {s.fallback_category!r} is not a defined category")
         for c in s.categories.values():
+            if c.min_urgency and c.min_urgency not in URGENCY_LEVELS:
+                raise ConfigError(f"categories.{c.name!r}: min_urgency must be one of {list(URGENCY_LEVELS)}")
+            if normalize_label(c.label) in RESERVED_LABELS:
+                raise ConfigError(f"categories.{c.name!r}: label {c.label!r} is a built-in Gmail label; pick another name")
             if c.requires and c.requires not in {f.name for f in c.fields}:
                 raise ConfigError(f"categories.{c.name!r}: requires {c.requires!r} is not one of its fields")
         # one global definition per field name (the AI output schema is flat across categories)

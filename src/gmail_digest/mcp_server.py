@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
 from . import actions, pipeline
+from .labels import LabelResolver
 from .classifier import Classifier
 from .config import PROJECT_ROOT, load_settings
 from .gmail_client import GmailClient
@@ -56,12 +57,13 @@ def preview_actions(hours: int = 24) -> dict:
     s, g, c, st = _ctx()
     a, b = _window(None, hours)
     recs, _, _ = pipeline.collect(s, g, c, st, a, b, skip_processed=False)
-    plan = actions.build_plan(recs, s)
-    return {"plan_id": st.save_plan(plan), "count": len(plan["items"]), "items": plan["items"][:s.max_apply_messages]}
+    plan = actions.build_plan(recs, s, LabelResolver(g.list_labels(), s))
+    return {"plan_id": st.save_plan(plan), "count": len(plan["items"]), "summary": actions.describe_plan(plan),
+            "items": plan["items"][:s.max_apply_messages]}
 
 
 @mcp.tool()
 def apply_actions(plan_id: str) -> dict:
     """Apply a previously previewed plan (capped, expiring, single-use, audited)."""
     s, g, _, st = _ctx()
-    return {"applied": actions.apply_stored_plan(plan_id, g, st, s)}
+    return actions.apply_stored_plan(plan_id, g, st, s)

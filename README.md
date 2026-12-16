@@ -15,7 +15,14 @@ Gmail -> clean -> Gemini classify/extract -> Markdown/xlsx/Google Sheets -> poli
 - `gmail-digest run --dry-run` — local files only, nothing persisted or changed (start here)
 - `gmail-digest run` — Sheets + state, no mailbox changes
 - `gmail-digest run --apply` — also apply the category policy (only if zero failures)
+- `gmail-digest run --dry-run --apply` — preview the mailbox plan (which labels are reused or created, how many archived/starred/marked read); writes nothing
+- `gmail-digest undo <run_id>` — preview what a run changed and can be restored; add `--yes` to restore. Only what the run changed is reverted; your own later label edits are left alone. `<run_id>` is printed after each `--apply` run and listed by `status`
 - `gmail-digest status` | `gmail-digest mcp`
+
+### Mailbox rules (config/config.toml)
+- Category label: an existing label is reused (case/accent-insensitive, or via `aliases`), otherwise `AI/<label>` is created. Built-in Gmail labels are never used or touched.
+- `[actions.noise|normal|urgent]` add/remove system labels. Safety rules in code: urgent mail keeps INBOX and UNREAD; INBOX is never removed for `never_archive` categories, starred mail or `allowlist_senders`; TRASH/SPAM can never be modified.
+- `min_urgency` per category sets a floor (Jobs never counts as noise, so job alerts are not archived).
 
 ## Scheduling (Windows Task Scheduler)
 - Register: `powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1` (task `GmailDigestDaily`, daily 08:00, catches up after a missed start, runs only while you are logged in, does not wake the PC). Remove with `scripts\unregister_task.ps1`.

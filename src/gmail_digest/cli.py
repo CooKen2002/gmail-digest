@@ -28,6 +28,9 @@ def main(argv=None) -> int:
     r.add_argument("--apply", action="store_true", help="apply mailbox policy after a fully successful run")
     r.add_argument("--dry-run", action="store_true", help="local files only; no Sheets, state or mutations")
     r.add_argument("--include-processed", action="store_true", help="with --dry-run: re-classify already processed mail")
+    u = sub.add_parser("undo", help="restore the labels a run changed (preview unless --yes)")
+    u.add_argument("run_id")
+    u.add_argument("--yes", action="store_true", help="actually restore (default: preview only)")
     sub.add_parser("auth", help="run OAuth consent flow")
     sub.add_parser("status", help="show recent runs")
     sub.add_parser("mcp", help="start MCP server (stdio)")
@@ -53,6 +56,17 @@ def main(argv=None) -> int:
     from .pipeline import run
     from .state import State
     s = load_settings()
+    if a.cmd == "undo":
+        from .actions import undo_run
+        try:
+            out = undo_run(a.run_id, GmailClient(), State(), execute=a.yes)
+        except ReauthRequired as ex:
+            print(f"ERROR: {ex}", file=sys.stderr)
+            return 2
+        verb = "restored" if a.yes else "would restore"
+        print(f"run {a.run_id}: {out['recorded']} changes recorded, {verb} {out['restored'] if a.yes else out['to_restore']}"
+              + ("" if a.yes else "  (re-run with --yes to apply)"))
+        return 0
     try:
         gmail = GmailClient()
     except ReauthRequired as ex:
@@ -62,6 +76,10 @@ def main(argv=None) -> int:
     res = run(s, gmail, Classifier(s), State(), after=parse_when(a.after), before=parse_when(a.before),
               apply=a.apply, dry_run=a.dry_run, include_processed=a.include_processed)
     print(f"{len(res.records)} processed, {len(res.failures)} failed, {res.applied} mutated -> {res.md_path}")
+    if res.plan.get("items"):
+        from .actions import describe_plan
+        print("Mailbox plan" + (" (applied)" if res.applied else " (NOT applied)") + f"  run_id={res.run_id}")
+        print("\n".join(describe_plan(res.plan)))
     logging.info("run %s ok=%d failed=%d applied=%d", res.run_id, len(res.records), len(res.failures), res.applied)
     return 1 if res.failures else 0
 

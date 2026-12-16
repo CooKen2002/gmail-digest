@@ -147,6 +147,7 @@ description = "Automated notices, promotions, social or recommendation emails, o
 label = "Jobs"
 aliases = []
 requires = "jobs"   # no real posting -> falls back to fallback_category
+min_urgency = "normal"   # job alerts are never treated as noise (so never archived)
 description = "Emails whose main content is concrete job postings (role title AND a link to a specific job). Not feed posts, people-you-may-know or hiring statistics."
 [[categories."Jobs / Hiring".fields]]
 name = "jobs"

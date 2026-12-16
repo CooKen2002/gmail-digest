@@ -64,6 +64,12 @@ def write_markdown(records: list[Record], failures: list[Failure], path: Path, t
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def append_footer(path: Path, heading: str, lines: list[str]) -> None:
+    """Add a section (e.g. the planned mailbox changes) to an existing Markdown digest."""
+    with path.open("a", encoding="utf-8") as f:
+        f.write("\n" + heading + "\n\n" + "\n".join(lines) + "\n")
+
+
 def write_xlsx(records: list[Record], path: Path) -> None:
     wb = Workbook()
     wb.remove(wb.active)

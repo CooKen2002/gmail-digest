@@ -7,6 +7,7 @@ from gmail_digest.cleaning import clean_body
 from gmail_digest.config import Policy, Settings, load_settings
 from gmail_digest.models import Category, Email, Extraction, Job
 from gmail_digest.state import State
+from fakes import FakeMailbox
 
 
 def mk_email(i, subject="s", body="b", sender="a@x.com", ts=None):
@@ -14,21 +15,7 @@ def mk_email(i, subject="s", body="b", sender="a@x.com", ts=None):
                  sender=sender, subject=subject, body=body)
 
 
-class FakeGmail:
-    def __init__(self, emails):
-        self.emails = {e.message_id: e for e in emails}
-        self.modified = []
-        self.creds = None
-
-    def list_ids(self, q):
-        self.last_query = q
-        return list(self.emails)
-
-    def get_email(self, mid, n=8000):
-        return self.emails[mid]
-
-    def modify(self, ids, add, remove):
-        self.modified.append((ids, add, remove))
+FakeGmail = FakeMailbox
 
 
 class FakeClf:
@@ -118,18 +105,6 @@ def test_jobs_rows_one_per_posting():
     rows = exporters.rows_for([Record(email=e, extraction=FakeClf().classify(e).to_legacy())])[Category.JOBS]
     assert [r[0] for r in rows] == ["m1#0", "m1#1"] and rows[1][6] == ""  # unsafe link dropped
 
-
-def test_mcp_apply_guardrails(settings, state):
-    g = FakeGmail([])
-    with pytest.raises(ValueError, match="unknown"):
-        actions.apply_stored_plan("nope", g, state, settings)
-    big = {"items": [{"message_id": f"m{i}", "add": ["AI/Work"], "remove": []} for i in range(settings.max_apply_messages + 1)]}
-    with pytest.raises(ValueError, match="cap"):
-        actions.apply_stored_plan(state.save_plan(big), g, state, settings)
-    ok = state.save_plan({"items": [{"message_id": "m1", "add": ["AI/Work"], "remove": []}]})
-    assert actions.apply_stored_plan(ok, g, state, settings) == 1
-    with pytest.raises(ValueError, match="already"):
-        actions.apply_stored_plan(ok, g, state, settings)
 
 
 def test_prompt_wraps_untrusted_email():

@@ -10,6 +10,7 @@ from gmail_digest.config import load_settings
 from gmail_digest.models import Email
 from gmail_digest.state import State
 from gmail_digest.threads import group_threads
+from fakes import FakeMailbox
 
 TODAY = date(2026, 12, 16)
 
@@ -155,29 +156,12 @@ def test_classifier_validates_retries_and_postprocesses(s, monkeypatch):
 
 
 # ---------------------------------------------------------------- pipeline persists to SQLite
-class OneMailGmail:
-    creds = None
-
-    def __init__(self, emails):
-        self.emails = {e.message_id: e for e in emails}
-        self.modified = []
-
-    def list_ids(self, q):
-        return list(self.emails)
-
-    def get_email(self, mid, n=8000):
-        return self.emails[mid]
-
-    def modify(self, ids, add, remove):
-        self.modified.append((ids, add, remove))
-
-
 def test_pipeline_stores_v2_rows_only_when_not_dry_run(s, tmp_path, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda *_: None)
     s.min_seconds_between_llm_calls = 0
     reply = {"category": "Work / Action required", "urgency": "normal", "summary": "Review", "tags": [],
              "action_items": ["Review doc"], "deadline": "2026-12-17"}
-    g = OneMailGmail([mail("Please review", mid="m9", tid="t9", ts=2000)])
+    g = FakeMailbox([mail("Please review", mid="m9", tid="t9", ts=2000)])
 
     st = State(tmp_path / "a.db")
     pipeline.run(s, g, Classifier(s, client=FakeGenai([reply])), st, dry_run=True, out_dir=tmp_path)

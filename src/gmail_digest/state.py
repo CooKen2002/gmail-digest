@@ -163,9 +163,9 @@ class State:
         self.db.commit()
         return rid
 
-    def finish_run(self, rid: str, status: str, ok: int, failed: int, note: str = "") -> None:
-        self.db.execute("UPDATE runs SET finished=?, status=?, n_ok=?, n_failed=?, note=? WHERE run_id=?",
-                        (int(time.time()), status, ok, failed, note, rid))
+    def finish_run(self, rid: str, status: str, ok: int, failed: int, note: str = "", applied: int = 0) -> None:
+        self.db.execute("UPDATE runs SET finished=?, status=?, n_ok=?, n_failed=?, note=?, n_applied=? WHERE run_id=?",
+                        (int(time.time()), status, ok, failed, note, applied, rid))
         self.db.commit()
 
     def last_runs(self, n: int = 5):

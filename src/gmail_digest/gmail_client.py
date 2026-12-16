@@ -11,7 +11,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 from .cleaning import clean_body
-from .config import SCOPES, data_dir
+from .config import ALLOWED_SYSTEM_LABELS, SCOPES, data_dir
 from .models import Email
 
 
@@ -77,7 +77,6 @@ class GmailClient:
     def __init__(self, service=None):
         self.creds = None if service else get_credentials()
         self.svc = service or build("gmail", "v1", credentials=self.creds, cache_discovery=False)
-        self._labels: dict[str, str] | None = None
 
     def list_ids(self, query: str) -> list[str]:
         ids, token = [], None
@@ -91,25 +90,36 @@ class GmailClient:
     def get_email(self, mid: str, max_chars: int = 8000) -> Email:
         return parse_message(self.svc.users().messages().get(userId="me", id=mid, format="full").execute(), max_chars)
 
-    def _label_map(self) -> dict[str, str]:
-        if self._labels is None:
-            r = self.svc.users().labels().list(userId="me").execute()
-            self._labels = {l["name"]: l["id"] for l in r.get("labels", [])}
-        return self._labels
+    # labels ---------------------------------------------------------------------------------
+    def list_labels(self) -> list[dict]:
+        """[{id, name, type}] for every label, system labels included (type == 'system')."""
+        r = self.svc.users().labels().list(userId="me").execute()
+        return [{"id": l["id"], "name": l["name"], "type": l.get("type", "user")} for l in r.get("labels", [])]
 
-    def label_id(self, name: str) -> str:
-        m = self._label_map()
-        if name in m:
-            return m[name]
-        if name in {"UNREAD", "STARRED", "IMPORTANT"}:
-            return name
+    def create_label(self, name: str) -> str:
         r = self.svc.users().labels().create(userId="me", body={"name": name}).execute()
-        m[name] = r["id"]
         return r["id"]
 
-    def modify(self, ids: list[str], add: list[str], remove: list[str]) -> None:
-        add_ids, rem_ids = [self.label_id(n) for n in add], [self.label_id(n) for n in remove]
+    def get_label_ids(self, ids: list[str]) -> dict[str, list[str]]:
+        """Current label ids per message (fresh read). Messages that no longer exist are omitted."""
+        from googleapiclient.errors import HttpError
+        out: dict[str, list[str]] = {}
+        for mid in ids:
+            try:
+                r = self.svc.users().messages().get(userId="me", id=mid, format="minimal").execute()
+                out[mid] = r.get("labelIds", [])
+            except HttpError as ex:
+                if getattr(ex.resp, "status", None) != 404:
+                    raise
+        return out
+
+    def modify(self, ids: list[str], add_ids: list[str], remove_ids: list[str]) -> None:
+        """Add/remove LABEL IDS. Only user labels and UNREAD/STARRED/IMPORTANT/INBOX are ever allowed:
+        no TRASH, SPAM, SENT or DRAFT, whatever a plan says."""
+        for lab in [*add_ids, *remove_ids]:
+            if lab not in ALLOWED_SYSTEM_LABELS and not lab.startswith("Label_"):
+                raise ValueError(f"refusing to modify label id {lab!r}")
         for i in range(0, len(ids), 1000):
             self.svc.users().messages().batchModify(
-                userId="me", body={"ids": ids[i:i + 1000], "addLabelIds": add_ids, "removeLabelIds": rem_ids}
+                userId="me", body={"ids": ids[i:i + 1000], "addLabelIds": add_ids, "removeLabelIds": remove_ids}
             ).execute()

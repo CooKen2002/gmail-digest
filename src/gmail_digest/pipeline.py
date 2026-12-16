@@ -10,6 +10,7 @@ from . import actions, exporters
 from .classifier import Classifier
 from .config import PROJECT_ROOT, Settings
 from .gmail_client import GmailClient
+from .labels import LabelResolver
 from .models import Category, Extraction, Failure, Record
 from .state import State
 
@@ -21,6 +22,7 @@ class RunResult:
     failures: list[Failure] = field(default_factory=list)
     plan: dict = field(default_factory=dict)
     applied: int = 0
+    apply_stats: dict = field(default_factory=dict)
     md_path: Path | None = None
     window: tuple[int, int] = (0, 0)
 
@@ -69,7 +71,8 @@ def run(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *
         res.md_path = out / f"{stamp}.md"
         exporters.write_markdown(res.records, res.failures, res.md_path, stamp)
         exporters.write_xlsx(res.records, out / f"{stamp}.xlsx")
-        res.plan = actions.build_plan(res.records, settings)
+        res.plan = actions.build_plan(res.records, settings, LabelResolver(gmail.list_labels(), settings))
+        exporters.append_footer(res.md_path, "## Planned mailbox changes", actions.describe_plan(res.plan))
         if dry_run:
             state.finish_run(res.run_id, "dry-run", len(res.records), len(res.failures))
             return res
@@ -79,12 +82,14 @@ def run(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *
         if settings.sheet_id and res.records:
             exporters.upsert_sheets(res.records, settings.sheet_id, creds or gmail.creds)
         if apply and not res.failures:
-            res.applied = actions.apply_plan(res.plan, gmail, state, f"run:{res.run_id}")
+            res.apply_stats = actions.apply_plan(res.plan, gmail, state, settings, res.run_id, f"run:{res.run_id}")
+            res.applied = res.apply_stats["applied"]
         state.mark_processed([r.email.message_id for r in res.records] + skipped, res.run_id)
         if not explicit and before is None:  # only default-window runs move the watermark
             wm = min((f.internal_ts for f in res.failures), default=started + 1) - 1 if res.failures else started
             state.set_watermark(wm)
-        state.finish_run(res.run_id, "partial" if res.failures else "ok", len(res.records), len(res.failures))
+        state.finish_run(res.run_id, "partial" if res.failures else "ok", len(res.records), len(res.failures),
+                         applied=res.applied)
     except Exception as ex:
         state.finish_run(res.run_id, "error", len(res.records), len(res.failures), str(ex)[:300])
         raise

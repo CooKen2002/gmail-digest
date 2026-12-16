@@ -147,6 +147,11 @@ def postprocess(e: Email, raw: dict, s: Settings, today: date | None = None) -> 
                 urgency = "urgent"
                 break
 
+    floor = s.categories[cat].min_urgency
+    if floor and URGENCY_RANK[urgency] < URGENCY_RANK[floor]:
+        audit.append(f"{cat} floor: urgency {urgency}->{floor}")
+        urgency = floor
+
     assert set(fields).isdisjoint(CORE_FIELDS)
     return Classified(category=cat, urgency=urgency, tags=tags, summary=raw.get("summary", ""),
                       fields=fields, rules=audit)
