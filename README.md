@@ -31,7 +31,7 @@ Gmail -> clean -> Gemini classify/extract -> Markdown/xlsx/Google Sheets -> poli
 - Order of a normal run: classify all -> SQLite -> Sheet -> mailbox changes (`--apply`, only if nothing failed) -> mark processed -> Telegram.
 
 ## Scheduling (Windows Task Scheduler)
-- Register: `powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1` (task `GmailDigestDaily`, daily 08:00, catches up after a missed start, runs only while you are logged in, does not wake the PC). Remove with `scripts\unregister_task.ps1`.
+- Register: `powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1` (task `GmailDigestDaily`, daily at `schedule_time` from config (default 08:00; re-run this after changing it), catches up after a missed start, runs only while you are logged in, does not wake the PC). Remove with `scripts\unregister_task.ps1`.
 - Apply mode: `run_daily.bat` has `set "FLAGS="` (digest only). Change it to `set "FLAGS=--apply"` to let the daily run label/star/mark-read per `config/config.toml`.
 - Logs: `logs\task.log`; `gmail-digest status` lists recent runs. Exit code 2 = Google login expired (popup appears) -> run `gmail-digest auth` (about weekly in Testing mode); 1 = some emails failed (no mailbox changes that run).
 
