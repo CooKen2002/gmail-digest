@@ -21,27 +21,6 @@ max_items = 10
 max_apply_messages = 50
 plan_ttl_minutes = 60
 
-# Deterministic action policy: category -> Gmail changes. The LLM never picks these.
-[policy."Work / Action required"]
-add_labels = ["AI/Work", "STARRED"]
-remove_labels = []
-
-[policy."Invoices / Billing"]
-add_labels = ["AI/Invoices", "IMPORTANT"]
-remove_labels = []
-
-[policy."Notifications / Newsletters"]
-add_labels = ["AI/Newsletters"]
-remove_labels = ["UNREAD"]
-
-[policy."Jobs / Hiring"]
-add_labels = ["AI/Jobs"]
-remove_labels = []
-
-[policy."Personal / Other"]
-add_labels = ["AI/Other"]
-remove_labels = []
-
 # Deterministic overrides, run after the LLM. field = sender | subject (regex, case-insensitive).
 # Per rule you may set category, urgency, add_tags and clear_fields. For each attribute the FIRST matching
 # rule that sets it wins; tags accumulate. Mail matching a rule is never left to the LLM's opinion on that attribute.
@@ -68,7 +47,7 @@ add_tags = ["promo"]
 clear_fields = ["action_items", "deadline", "priority"]
 
 # ============================================================================
-# v2 definitions (used by the new pipeline; the v1 [policy] above is still active until phase 3)
+# Categories, tags, urgency actions
 # ============================================================================
 
 # Extra tags an email may carry in addition to its single primary category.
@@ -99,6 +78,7 @@ remove_labels = ["UNREAD", "INBOX"]
 label = "Work"
 aliases = []
 never_archive = true
+highlight = true
 description = "A person or system needs the user to DO something non-trivial: reply, review, approve, fix, attend. Account-security alerts belong here."
 [[categories."Work / Action required".fields]]
 name = "action_items"
@@ -117,6 +97,7 @@ description = "high, medium or low"
 label = "Invoices"
 aliases = []
 never_archive = true
+highlight = true
 description = "Bills, receipts, payment due notices, statements."
 [[categories."Invoices / Billing".fields]]
 name = "vendor"

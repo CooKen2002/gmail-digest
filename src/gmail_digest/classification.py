@@ -24,25 +24,6 @@ class Classified:
     fields: dict = field(default_factory=dict)   # configured fields only (action_items, jobs, amount, ...)
     rules: list[str] = field(default_factory=list)  # audit trail of deterministic changes
 
-    def to_legacy(self):
-        """Adapter for the v1 exporters/actions (removed once phases 3-4 read from SQLite)."""
-        from .models import Category, Extraction, Job
-        f = self.fields
-        try:
-            cat = Category(self.category)
-        except ValueError:
-            cat = Category.OTHER
-        jobs = []
-        for row in f.get("jobs") or []:
-            if row.get("title"):
-                jobs.append(Job(title=row["title"], link=row.get("link"), company=row.get("company"),
-                                summary=row.get("summary")))
-        return Extraction(
-            category=cat, summary=self.summary, action_items=f.get("action_items") or [],
-            deadline=f.get("deadline"), priority=f.get("priority"), vendor=f.get("vendor"),
-            amount=f.get("amount"), currency=f.get("currency"), due_date=f.get("due_date"),
-            invoice_no=f.get("invoice_no"), link=f.get("link"), jobs=jobs)
-
     def to_row(self, e: Email, run_id: str, model: str) -> dict:
         """Shape stored in SQLite `messages`."""
         return {"message_id": e.message_id, "thread_id": e.thread_id, "internal_ts": e.internal_ts,

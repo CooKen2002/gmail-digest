@@ -67,19 +67,36 @@ def main(argv=None) -> int:
         print(f"run {a.run_id}: {out['recorded']} changes recorded, {verb} {out['restored'] if a.yes else out['to_restore']}"
               + ("" if a.yes else "  (re-run with --yes to apply)"))
         return 0
+    from .telegram import from_env
+    state = State()
+    notifier = None if a.dry_run else from_env(s, state)   # a dry run never sends anything
+    if s.telegram_enabled and notifier is None and not a.dry_run:
+        print("WARNING: telegram is enabled but TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are missing in .env", file=sys.stderr)
     try:
         gmail = GmailClient()
     except ReauthRequired as ex:
         logging.error("REAUTH NEEDED: %s", ex)
         print(f"ERROR: {ex}", file=sys.stderr)
+        if notifier:
+            notifier.alert(str(ex))
         return 2
-    res = run(s, gmail, Classifier(s), State(), after=parse_when(a.after), before=parse_when(a.before),
-              apply=a.apply, dry_run=a.dry_run, include_processed=a.include_processed)
+    try:
+        res = run(s, gmail, Classifier(s), state, after=parse_when(a.after), before=parse_when(a.before),
+                  apply=a.apply, dry_run=a.dry_run, include_processed=a.include_processed, notifier=notifier)
+    except Exception as ex:
+        logging.exception("run failed")
+        print(f"ERROR: run failed: {type(ex).__name__}: {ex}", file=sys.stderr)
+        if notifier:
+            notifier.alert(f"run failed: {type(ex).__name__}: {str(ex)[:200]}")
+        return 3
     print(f"{len(res.records)} processed, {len(res.failures)} failed, {res.applied} mutated -> {res.md_path}")
     if res.plan.get("items"):
         from .actions import describe_plan
         print("Mailbox plan" + (" (applied)" if res.applied else " (NOT applied)") + f"  run_id={res.run_id}")
         print("\n".join(describe_plan(res.plan)))
+    if a.dry_run and res.telegram_text:
+        import re
+        print("Telegram preview (not sent):\n" + re.sub(r"<[^>]+>", "", res.telegram_text))
     logging.info("run %s ok=%d failed=%d applied=%d", res.run_id, len(res.records), len(res.failures), res.applied)
     return 1 if res.failures else 0
 

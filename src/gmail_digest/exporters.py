@@ -1,108 +1,155 @@
-"""Markdown, Excel and Google Sheets exporters. Idempotent by message_id."""
+"""Excel and Google Sheets exporters. Input is always stored rows (SQLite `messages` shape).
+
+Columns come from config, so adding a field to a category adds a column. Sheets writes are idempotent:
+rows are upserted by key (message_id, or message_id#n for table rows) and the 'Today' tab is rebuilt.
+A tab whose header no longer matches is renamed, never overwritten."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
 
-from .models import Category, Failure, Record
+from .config import Settings
+from .digest import safe_cell
 
-COMMON = ["message_id", "date", "sender", "subject", "link"]
-COLS = {
-    Category.WORK: ["summary", "action_items", "deadline", "priority"],
-    Category.INVOICE: ["vendor", "amount", "currency", "due_date", "invoice_no", "summary"],
-    Category.NEWS: ["summary"],
-    Category.JOBS: ["job_title", "job_link", "company", "job_summary"],
-    Category.OTHER: ["summary"],
-}
+BASE_COLUMNS = ["message_id", "received", "sender", "subject", "link", "urgency", "tags", "summary"]
+TODAY_TAB = "Today"
 
 
-def rows_for(records: list[Record]) -> dict[Category, list[list]]:
-    out: dict[Category, list[list]] = {c: [] for c in Category}
-    for r in records:
-        e, x = r.email, r.extraction
-        base = [e.message_id, e.date, e.sender, e.subject, e.permalink]
-        if x.category == Category.JOBS:
-            for i, j in enumerate(x.jobs or []):
-                out[x.category].append([f"{e.message_id}#{i}", *base[1:], j.title, j.link or "", j.company or "", j.summary or ""])
+def tab_name(category: str) -> str:
+    return category.replace("/", "-")[:31]
+
+
+def columns_for(s: Settings, category: str) -> list[str]:
+    cols = list(BASE_COLUMNS)
+    for f in s.categories[category].fields:
+        cols += [f"{f.name}_{c.name}" for c in f.columns] if f.type == "table" else [f.name]
+    return cols
+
+
+def _cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, list):
+        return "; ".join(str(x) for x in v)
+    return v
+
+
+def sheet_rows(rows: list[dict], s: Settings) -> dict[str, list[list]]:
+    """{category: [row, ...]}; a category with a table field yields one sheet row per table row."""
+    out: dict[str, list[list]] = {c: [] for c in s.categories}
+    for r in rows:
+        cat = r["category"]
+        if cat not in out:
             continue
-        vals = []
-        for c in COLS[x.category]:
-            v = getattr(x, c)
-            vals.append("; ".join(v) if isinstance(v, list) else ("" if v is None else v))
-        out[x.category].append([*base, *vals])
+        base = [r["message_id"], datetime.fromtimestamp(r["internal_ts"]).strftime("%Y-%m-%d %H:%M"), r["sender"],
+                r["subject"], r["permalink"], r["urgency"], ", ".join(r["tags"]), r["summary"]]
+        fields = s.categories[cat].fields
+        table = next((f for f in fields if f.type == "table"), None)
+        scalars = [_cell(r["fields"].get(f.name)) for f in fields if f.type != "table"]
+        if table is None:
+            out[cat].append([*base, *scalars])
+            continue
+        # keep configured column order: scalars before/after the table exactly as in columns_for()
+        items = r["fields"].get(table.name) or [{}]
+        for i, item in enumerate(items):
+            row, si = [], iter(scalars)
+            for f in fields:
+                row += [_cell(item.get(c.name)) for c in f.columns] if f.type == "table" else [next(si)]
+            out[cat].append([f"{r['message_id']}#{i}" if r["fields"].get(table.name) else r["message_id"], *base[1:], *row])
     return out
 
 
-def headers(c: Category) -> list[str]:
-    return COMMON + COLS[c]
-
-
-def write_markdown(records: list[Record], failures: list[Failure], path: Path, title: str) -> None:
-    lines = [f"# Email digest — {title}", f"{len(records)} processed, {len(failures)} unprocessed", ""]
-    for c in Category:
-        rs = [r for r in records if r.extraction.category == c]
-        if not rs:
-            continue
-        lines += [f"## {c.value} ({len(rs)})", ""]
-        for r in rs:
-            x = r.extraction
-            lines.append(f"- **{r.email.subject}** — {r.email.sender} · [open]({r.email.permalink})")
-            lines.append(f"  - {x.summary}")
-            if x.deadline:
-                lines.append(f"  - Deadline: {x.deadline}")
-            for a in x.action_items:
-                lines.append(f"  - [ ] {a}")
-            if c == Category.INVOICE and (x.amount is not None):
-                lines.append(f"  - {x.vendor or ''} {x.amount} {x.currency or ''} due {x.due_date or '?'}")
-            for j in x.jobs:
-                lines.append(f"  - Job: [{j.title}]({j.link or ''}) {j.company or ''} — {j.summary or ''}")
-        lines.append("")
-    if failures:
-        lines += ["## Unprocessed", ""] + [f"- {f.subject} (`{f.message_id}`): {f.error}" for f in failures]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines), encoding="utf-8")
-
-
-def append_footer(path: Path, heading: str, lines: list[str]) -> None:
-    """Add a section (e.g. the planned mailbox changes) to an existing Markdown digest."""
-    with path.open("a", encoding="utf-8") as f:
-        f.write("\n" + heading + "\n\n" + "\n".join(lines) + "\n")
-
-
-def write_xlsx(records: list[Record], path: Path) -> None:
+# ------------------------------------------------------------------------------- Excel
+def write_xlsx(rows: list[dict], s: Settings, path: Path) -> None:
     wb = Workbook()
     wb.remove(wb.active)
-    for c, rows in rows_for(records).items():
-        ws = wb.create_sheet(c.value.replace("/", "-")[:31])
-        ws.append(headers(c))
-        for row in rows:
-            ws.append(row)
+    for cat, data in sheet_rows(rows, s).items():
+        ws = wb.create_sheet(tab_name(cat))
+        ws.append(columns_for(s, cat))
+        for row in data:
+            ws.append([safe_cell(c) for c in row])   # untrusted text must never become an Excel formula
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
 
 
-def upsert_sheets(records: list[Record], sheet_id: str, creds) -> None:
+# ------------------------------------------------------------------------------- Google Sheets
+def build_sheets_service(creds):
     from googleapiclient.discovery import build
-    svc = build("sheets", "v4", credentials=creds, cache_discovery=False).spreadsheets()
-    existing = {s["properties"]["title"] for s in svc.get(spreadsheetId=sheet_id).execute()["sheets"]}
-    for c, rows in rows_for(records).items():
-        tab = c.value.replace("/", "-")[:31]
-        if tab not in existing:
-            svc.batchUpdate(spreadsheetId=sheet_id, body={"requests": [{"addSheet": {"properties": {"title": tab}}}]}).execute()
-            svc.values().update(spreadsheetId=sheet_id, range=f"'{tab}'!A1", valueInputOption="RAW",
-                                body={"values": [headers(c)]}).execute()
+    return build("sheets", "v4", credentials=creds, cache_discovery=False).spreadsheets()
+
+
+class SheetsSync:
+    def __init__(self, svc, sheet_id: str):
+        self.svc, self.id = svc, sheet_id
+        self.tabs = {p["properties"]["title"]: p["properties"]["sheetId"]
+                     for p in svc.get(spreadsheetId=sheet_id, fields="sheets.properties").execute()["sheets"]}
+
+    def _batch(self, requests: list[dict]) -> None:
+        self.svc.batchUpdate(spreadsheetId=self.id, body={"requests": requests}).execute()
+
+    def _create(self, tab: str) -> None:
+        self._batch([{"addSheet": {"properties": {"title": tab, "gridProperties": {"frozenRowCount": 1}}}}])
+        self.tabs[tab] = -1  # real id not needed again in this run
+
+    def _rename_aside(self, tab: str) -> str:
+        new, n = f"{tab} (old)", 2
+        while new in self.tabs:
+            new, n = f"{tab} (old {n})", n + 1
+        self._batch([{"updateSheetProperties": {"properties": {"sheetId": self.tabs[tab], "title": new}, "fields": "title"}}])
+        self.tabs[new] = self.tabs.pop(tab)
+        return new
+
+    def _get(self, rng: str) -> list[list]:
+        return self.svc.values().get(spreadsheetId=self.id, range=rng).execute().get("values", [])
+
+    def upsert(self, tab: str, header: list[str], rows: list[list], load_all=None) -> dict:
+        """Returns {"created": bool, "renamed_to": str|None, "updated": n, "appended": n}."""
+        info = {"created": False, "renamed_to": None, "updated": 0, "appended": 0}
+        if tab in self.tabs:
+            existing = (self._get(f"'{tab}'!1:1") or [[]])[0]
+            if existing != header:
+                info["renamed_to"] = self._rename_aside(tab)
+                if load_all:
+                    rows = load_all()       # layout changed: rebuild the whole tab from stored rows
+        if tab not in self.tabs:
+            self._create(tab)
+            info["created"] = True
+            self.svc.values().update(spreadsheetId=self.id, range=f"'{tab}'!A1", valueInputOption="RAW",
+                                     body={"values": [header]}).execute()
         if not rows:
-            continue
-        keys = svc.values().get(spreadsheetId=sheet_id, range=f"'{tab}'!A:A").execute().get("values", [])
-        index = {k[0]: i + 1 for i, k in enumerate(keys) if k}
-        new = []
-        for row in rows:
-            if row[0] in index:
-                svc.values().update(spreadsheetId=sheet_id, range=f"'{tab}'!A{index[row[0]]}",
-                                    valueInputOption="RAW", body={"values": [row]}).execute()
-            else:
-                new.append(row)
+            return info
+        keys = {k[0]: i + 1 for i, k in enumerate(self._get(f"'{tab}'!A:A")) if k}
+        upd = [{"range": f"'{tab}'!A{keys[r[0]]}", "values": [r]} for r in rows if r[0] in keys]
+        new = [r for r in rows if r[0] not in keys]
+        if upd:
+            self.svc.values().batchUpdate(spreadsheetId=self.id, body={"valueInputOption": "RAW", "data": upd}).execute()
         if new:
-            svc.values().append(spreadsheetId=sheet_id, range=f"'{tab}'!A1", valueInputOption="RAW",
-                                insertDataOption="INSERT_ROWS", body={"values": new}).execute()
+            self.svc.values().append(spreadsheetId=self.id, range=f"'{tab}'!A1", valueInputOption="RAW",
+                                     insertDataOption="INSERT_ROWS", body={"values": new}).execute()
+        info["updated"], info["appended"] = len(upd), len(new)
+        return info
+
+    def rebuild_today(self, header: list[str], rows: list[list]) -> None:
+        """Replace the whole 'Today' tab. USER_ENTERED so the link column is clickable; callers must pass
+        formula-safe cells (digest.today_rows does)."""
+        if TODAY_TAB not in self.tabs:
+            self._create(TODAY_TAB)
+        self.svc.values().clear(spreadsheetId=self.id, range=f"'{TODAY_TAB}'!A:Z", body={}).execute()
+        self.svc.values().update(spreadsheetId=self.id, range=f"'{TODAY_TAB}'!A1", valueInputOption="USER_ENTERED",
+                                 body={"values": [header, *rows]}).execute()
+
+
+def sync_sheets(svc, sheet_id: str, s: Settings, run_rows: list[dict], today_header: list[str],
+                today: list[list], load_all=None) -> dict:
+    """Upsert this run's rows into per-category tabs and rebuild 'Today'. `load_all()` returns every stored
+    row; it is only called if a tab's layout changed and must be rebuilt."""
+    sync = SheetsSync(svc, sheet_id)
+    this_run = sheet_rows(run_rows, s)
+    report = {}
+    for cat in s.categories:
+        full = (lambda c=cat: sheet_rows(load_all(), s)[c]) if load_all else None
+        report[cat] = sync.upsert(tab_name(cat), columns_for(s, cat), this_run[cat], load_all=full)
+    sync.rebuild_today(today_header, today)
+    return report

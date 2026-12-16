@@ -33,7 +33,7 @@ def email(mid="m1", subject="s", sender="a@x.com", tid=None, labels=("INBOX", "U
 def rec(s, mid="m1", category="Personal / Other", urgency="normal", sender="a@x.com", labels=("INBOX", "UNREAD"), **f):
     e = email(mid, sender=sender, labels=labels)
     c = Classified(category=category, urgency=urgency, summary="s", fields=f)
-    return Record(email=e, extraction=c.to_legacy(), classified=c.to_row(e, "", "m"))
+    return Record(email=e, classified=c.to_row(e, "", "m"))
 
 
 def plan_for(s, recs, user_labels=()):

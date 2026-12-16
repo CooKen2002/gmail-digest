@@ -129,6 +129,12 @@ class State:
                                "WHERE status='pending' AND attempts<? ORDER BY id", (max_attempts,)).fetchall()
         return [{"id": i, "run_id": r, "kind": k, "text": t, "attempts": a} for i, r, k, t, a in rows]
 
+    def expire_telegram(self, max_age_seconds: int) -> None:
+        """Drop undelivered messages that are too old to be useful."""
+        self.db.execute("UPDATE telegram_outbox SET status='expired' WHERE status='pending' AND created<?",
+                        (int(time.time()) - max_age_seconds,))
+        self.db.commit()
+
     def mark_telegram(self, mid: int, ok: bool, error: str = "") -> None:
         if ok:
             self.db.execute("UPDATE telegram_outbox SET status='sent', sent_at=?, attempts=attempts+1, error=NULL "

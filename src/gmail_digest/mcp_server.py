@@ -32,23 +32,19 @@ def fetch_and_classify(hours: int = 24, after_epoch: int | None = None, limit: i
     s, g, c, st = _ctx()
     a, b = _window(after_epoch, hours)
     recs, fails, _ = pipeline.collect(s, g, c, st, a, b, skip_processed=False)
-    out = [{"message_id": r.email.message_id, "subject": r.email.subject, "sender": r.email.sender,
-            **r.extraction.model_dump(mode="json")} for r in recs[:limit]]
+    out = [{k: v for k, v in r.classified.items() if k not in ("run_id", "model", "rules")} for r in recs[:limit]]
     return out + [{"unprocessed": f.message_id, "error": f.error} for f in fails]
 
 
 @mcp.tool()
 def generate_digest(hours: int = 24) -> str:
     """Return a Markdown digest for the last N hours (read-only)."""
-    import tempfile
-    from pathlib import Path
-    from . import exporters
+    from . import digest
     s, g, c, st = _ctx()
     a, b = _window(None, hours)
     recs, fails, _ = pipeline.collect(s, g, c, st, a, b, skip_processed=False)
-    p = Path(tempfile.mkdtemp()) / "d.md"
-    exporters.write_markdown(recs, fails, p, f"last {hours}h")
-    return p.read_text(encoding="utf-8")
+    d = digest.build_digest([r.classified for r in recs], fails, s, f"last {hours}h")
+    return digest.render_markdown(d)
 
 
 @mcp.tool()

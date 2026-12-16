@@ -24,6 +24,12 @@ Gmail -> clean -> Gemini classify/extract -> Markdown/xlsx/Google Sheets -> poli
 - `[actions.noise|normal|urgent]` add/remove system labels. Safety rules in code: urgent mail keeps INBOX and UNREAD; INBOX is never removed for `never_archive` categories, starred mail or `allowlist_senders`; TRASH/SPAM can never be modified.
 - `min_urgency` per category sets a floor (Jobs never counts as noise, so job alerts are not archived).
 
+## Digest, Sheet and Telegram
+- **Digest** (`digests/*.md`, `.xlsx`): one row per Gmail thread, most urgent first: Needs attention > Worth reading (by category) > Noise (one line each). Fields come from `[categories.*.fields]` in config.
+- **Sheet**: one tab per category (columns come from config) plus a mobile-first **Today** tab (urgent threads and highlighted categories, most urgent/soonest due first, clickable "open" link). Rows are upserted by message id, so re-runs never duplicate. If a tab's columns change, the old tab is renamed `<tab> (old)` and the new one is rebuilt from stored mail; nothing is overwritten.
+- **Telegram** (optional, send-only): at most `max_items` top items with sender, one-line summary and link, then counts and the Sheet link. Codes and long numbers are masked. Also delivers "run failed" and "Google login expired" alerts. To enable: create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`, set `[telegram] enabled = true`. Failures retry on the next run (dropped after 5 attempts or 48 h) and never block mailbox changes. `--dry-run` prints a preview instead of sending.
+- Order of a normal run: classify all -> SQLite -> Sheet -> mailbox changes (`--apply`, only if nothing failed) -> mark processed -> Telegram.
+
 ## Scheduling (Windows Task Scheduler)
 - Register: `powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1` (task `GmailDigestDaily`, daily 08:00, catches up after a missed start, runs only while you are logged in, does not wake the PC). Remove with `scripts\unregister_task.ps1`.
 - Apply mode: `run_daily.bat` has `set "FLAGS="` (digest only). Change it to `set "FLAGS=--apply"` to let the daily run label/star/mark-read per `config/config.toml`.

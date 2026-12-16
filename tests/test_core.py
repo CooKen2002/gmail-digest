@@ -2,10 +2,10 @@ import time
 
 import pytest
 
-from gmail_digest import actions, exporters, pipeline
+from gmail_digest import actions, pipeline
 from gmail_digest.cleaning import clean_body
-from gmail_digest.config import Policy, Settings, load_settings
-from gmail_digest.models import Category, Email, Extraction, Job
+from gmail_digest.config import Settings, load_settings
+from gmail_digest.models import Email
 from gmail_digest.state import State
 from fakes import FakeMailbox
 
@@ -55,16 +55,6 @@ def test_clean_html_quotes_signature():
     assert len(clean_body("a" * 100, is_html=False, max_chars=10)) == 10
 
 
-def test_schema_rejects_bad_links_and_category():
-    assert Job(title="t", link="javascript:alert(1)").link is None
-    with pytest.raises(Exception):
-        Extraction.model_validate_json('{"category":"Hax","summary":"x"}')
-
-
-def test_policy_rejects_unsafe_labels():
-    with pytest.raises(ValueError):
-        Policy(add_labels=["TRASH"]).validate()
-    Policy(add_labels=["AI/Work", "STARRED"]).validate()
 
 
 def test_query_has_exclusions(settings):
@@ -99,13 +89,6 @@ def test_failure_blocks_mutations_and_holds_watermark(settings, state, tmp_path)
     assert "Unprocessed" in r.md_path.read_text(encoding="utf-8")
 
 
-def test_jobs_rows_one_per_posting():
-    from gmail_digest.models import Record
-    e = mk_email(1, "job alert")
-    rows = exporters.rows_for([Record(email=e, extraction=FakeClf().classify(e).to_legacy())])[Category.JOBS]
-    assert [r[0] for r in rows] == ["m1#0", "m1#1"] and rows[1][6] == ""  # unsafe link dropped
-
-
 
 def test_prompt_wraps_untrusted_email():
     from gmail_digest.classifier import build_prompt, build_system
@@ -126,5 +109,3 @@ def test_redaction_and_url_cleaning():
     assert "123456" not in redact_secrets("123456 is your verification code")
     assert clean_url("https://www.linkedin.com/comm/jobs/view/4501419089/?trackingId=x&refId=y") == "https://www.linkedin.com/jobs/view/4501419089/"
     assert clean_url("https://a.com/p?id=1&utm_source=z&fbclid=q") == "https://a.com/p?id=1"
-    x = Extraction(category=Category.WORK, summary="code 998877 needed", action_items=["Enter code 998877"])
-    assert "998877" not in x.summary and "998877" not in x.action_items[0]

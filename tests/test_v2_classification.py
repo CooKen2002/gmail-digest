@@ -98,11 +98,6 @@ def test_invoice_due_date_escalates(s):
     assert c.urgency == "urgent" and any("due_date" in a for a in c.rules)
 
 
-def test_legacy_adapter_feeds_v1_exporters(s):
-    c = postprocess(mail(), raw("Jobs / Hiring", jobs=[{"title": "T", "link": "https://a.com/j", "company": "C", "summary": "S"}]), s, TODAY)
-    x = c.to_legacy()
-    assert x.category.value == "Jobs / Hiring" and x.jobs[0].company == "C"
-
 
 # ---------------------------------------------------------------- threads
 def test_thread_grouping_shows_latest_with_highest_urgency():

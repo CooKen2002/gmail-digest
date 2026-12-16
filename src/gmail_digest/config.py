@@ -17,7 +17,6 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/spreadsheets",
 ]
-ALLOWED_LABEL_PREFIX = "AI/"
 ALLOWED_SYSTEM_LABELS = {"UNREAD", "STARRED", "IMPORTANT", "INBOX"}
 URGENCY_LEVELS = ("urgent", "normal", "noise")
 FIELD_TYPES = {"text", "number", "date", "list", "url", "table"}
@@ -40,18 +39,6 @@ def data_dir() -> Path:
 
 
 @dataclass
-class Policy:
-    """v1 per-category action policy (replaced by [actions] in later phases)."""
-    add_labels: list[str] = field(default_factory=list)
-    remove_labels: list[str] = field(default_factory=list)
-
-    def validate(self) -> None:
-        for lab in [*self.add_labels, *self.remove_labels]:
-            if lab not in ALLOWED_SYSTEM_LABELS and not lab.startswith(ALLOWED_LABEL_PREFIX):
-                raise ValueError(f"Label '{lab}' not permitted (only {ALLOWED_SYSTEM_LABELS} or AI/*)")
-
-
-@dataclass
 class FieldDef:
     name: str
     type: str
@@ -70,6 +57,7 @@ class CategoryDef:
     aliases: list[str] = field(default_factory=list)
     description: str = ""
     never_archive: bool = False
+    highlight: bool = False  # normal-urgency mail of this category still appears among the top items
     min_urgency: str = ""  # floor: urgency is never lowered below this (e.g. Jobs -> "normal")
     requires: str = ""  # field that must be non-empty, else the email falls back to fallback_category
     fields: list[FieldDef] = field(default_factory=list)
@@ -100,7 +88,6 @@ class Settings:
     plan_ttl_minutes: int = 60
     telegram_enabled: bool = False
     telegram_max_items: int = 10
-    policy: dict[str, Policy] = field(default_factory=dict)
     rules: list[dict] = field(default_factory=list)
     categories: dict[str, CategoryDef] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)
@@ -148,7 +135,7 @@ def _parse_categories(raw: dict) -> dict[str, CategoryDef]:
             raise ConfigError(f"{where}: duplicate field names")
         out[name] = CategoryDef(name=name, label=label, aliases=list(c.get("aliases", [])),
                                 description=c.get("description", ""),
-                                never_archive=bool(c.get("never_archive", False)),
+                                never_archive=bool(c.get("never_archive", False)), highlight=bool(c.get("highlight", False)),
                                 min_urgency=c.get("min_urgency", ""), requires=c.get("requires", ""), fields=fields)
     return out
 
@@ -174,6 +161,8 @@ def _validate(s: Settings) -> None:
                 raise ConfigError(f"categories.{c.name!r}: min_urgency must be one of {list(URGENCY_LEVELS)}")
             if normalize_label(c.label) in RESERVED_LABELS:
                 raise ConfigError(f"categories.{c.name!r}: label {c.label!r} is a built-in Gmail label; pick another name")
+            if sum(f.type == "table" for f in c.fields) > 1:
+                raise ConfigError(f"categories.{c.name!r}: at most one 'table' field per category")
             if c.requires and c.requires not in {f.name for f in c.fields}:
                 raise ConfigError(f"categories.{c.name!r}: requires {c.requires!r} is not one of its fields")
         # one global definition per field name (the AI output schema is flat across categories)
@@ -221,11 +210,8 @@ def load_settings(path: Path | None = None) -> Settings:
     path = path or Path(os.environ.get("GMAIL_DIGEST_CONFIG", PROJECT_ROOT / "config" / "config.toml"))
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     g, m, tg = dict(raw.get("general", {})), raw.get("mcp", {}), raw.get("telegram", {})
-    policy = {k: Policy(**v) for k, v in raw.get("policy", {}).items()}
-    for p in policy.values():
-        p.validate()
     s = Settings(
-        **g, **m, policy=policy, rules=raw.get("rules", []),
+        **g, **m, rules=raw.get("rules", []),
         telegram_enabled=bool(tg.get("enabled", False)), telegram_max_items=int(tg.get("max_items", 10)),
         categories=_parse_categories(raw.get("categories", {})),
         tags=dict(raw.get("tags", {})),
