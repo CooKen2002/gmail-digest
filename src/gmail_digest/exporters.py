@@ -131,6 +131,42 @@ class SheetsSync:
         info["updated"], info["appended"] = len(upd), len(new)
         return info
 
+    def append_new(self, tab: str, header: list[str], rows: list[list]) -> dict:
+        """Append rows whose key (column A) is not in the tab yet. Existing rows are NEVER touched, so human
+        edits (e.g. golden-set corrections) survive. Raises if the tab exists with a different header."""
+        created = False
+        if tab not in self.tabs:
+            self._create(tab)
+            self.svc.values().update(spreadsheetId=self.id, range=f"'{tab}'!A1", valueInputOption="RAW",
+                                     body={"values": [header]}).execute()
+            created = True
+        else:
+            existing = (self._get(f"'{tab}'!1:1") or [[]])[0]
+            if existing != header:
+                raise ValueError(f"tab {tab!r} has a different header than expected; refusing to write into it")
+        have = {k[0] for k in self._get(f"'{tab}'!A:A") if k}
+        new = [r for r in rows if r[0] not in have]
+        if new:
+            self.svc.values().append(spreadsheetId=self.id, range=f"'{tab}'!A1", valueInputOption="RAW",
+                                     insertDataOption="INSERT_ROWS", body={"values": new}).execute()
+        return {"created": created, "added": len(new), "existing": len(rows) - len(new)}
+
+    def set_dropdowns(self, tab: str, columns: dict[int, list[str]], last_row: int = 1000) -> None:
+        """Dropdown validation (0-based column index -> allowed values) for rows 2..last_row."""
+        sid = self.svc.get(spreadsheetId=self.id, fields="sheets.properties").execute()["sheets"]
+        sid = next(s["properties"]["sheetId"] for s in sid if s["properties"]["title"] == tab)
+        self._batch([{"setDataValidation": {
+            "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": last_row, "startColumnIndex": c, "endColumnIndex": c + 1},
+            "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": v} for v in vals]},
+                     "showCustomUi": True, "strict": False}}} for c, vals in columns.items()])
+
+    def keys(self, tab: str) -> set[str]:
+        """Column-A values of a tab (empty set if the tab does not exist)."""
+        return {k[0] for k in self._get(f"'{tab}'!A:A") if k} if tab in self.tabs else set()
+
+    def read_all(self, tab: str, last_col: str) -> list[list]:
+        return self._get(f"'{tab}'!A:{last_col}")
+
     def rebuild_today(self, header: list[str], rows: list[list]) -> None:
         """Replace the whole 'Today' tab. USER_ENTERED so the link column is clickable; callers must pass
         formula-safe cells (digest.today_rows does)."""

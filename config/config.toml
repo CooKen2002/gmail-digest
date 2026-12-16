@@ -17,6 +17,11 @@ urgent_within_days = 3                # a date field this close (or up to 30 day
 enabled = false
 max_items = 10
 
+[eval]                                # `gmail-digest eval run` exits non-zero if any bar is missed
+min_category_accuracy = 0.90
+min_urgency_accuracy = 0.85
+max_unsafe_archive = 0                # mail you rated normal/urgent that the pipeline would archive
+
 [mcp]
 max_apply_messages = 50
 plan_ttl_minutes = 60

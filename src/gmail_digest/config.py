@@ -86,6 +86,9 @@ class Settings:
     urgent_within_days: int = 3          # a date field this close (or recently overdue) makes mail urgent
     max_apply_messages: int = 50
     plan_ttl_minutes: int = 60
+    eval_min_category_accuracy: float = 0.90   # `eval run` fails below these (see [eval] in config)
+    eval_min_urgency_accuracy: float = 0.85
+    eval_max_unsafe_archive: int = 0           # mail the pipeline would archive although you rated it normal/urgent
     telegram_enabled: bool = False
     telegram_max_items: int = 10
     rules: list[dict] = field(default_factory=list)
@@ -145,6 +148,11 @@ def _validate(s: Settings) -> None:
         raise ConfigError(f"general.schedule_time {s.schedule_time!r} must look like '08:00'")
     if not 1 <= s.telegram_max_items <= 20:
         raise ConfigError("telegram.max_items must be between 1 and 20")
+    for name, v in (("min_category_accuracy", s.eval_min_category_accuracy), ("min_urgency_accuracy", s.eval_min_urgency_accuracy)):
+        if not 0 <= v <= 1:
+            raise ConfigError(f"eval.{name} must be between 0 and 1")
+    if s.eval_max_unsafe_archive < 0:
+        raise ConfigError("eval.max_unsafe_archive must be >= 0")
     if s.urgent_within_days < 0:
         raise ConfigError("general.urgent_within_days must be >= 0")
     for pat in s.link_blocklist:
@@ -210,8 +218,12 @@ def load_settings(path: Path | None = None) -> Settings:
     path = path or Path(os.environ.get("GMAIL_DIGEST_CONFIG", PROJECT_ROOT / "config" / "config.toml"))
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     g, m, tg = dict(raw.get("general", {})), raw.get("mcp", {}), raw.get("telegram", {})
+    ev = raw.get("eval", {})
     s = Settings(
         **g, **m, rules=raw.get("rules", []),
+        eval_min_category_accuracy=float(ev.get("min_category_accuracy", 0.90)),
+        eval_min_urgency_accuracy=float(ev.get("min_urgency_accuracy", 0.85)),
+        eval_max_unsafe_archive=int(ev.get("max_unsafe_archive", 0)),
         telegram_enabled=bool(tg.get("enabled", False)), telegram_max_items=int(tg.get("max_items", 10)),
         categories=_parse_categories(raw.get("categories", {})),
         tags=dict(raw.get("tags", {})),

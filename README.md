@@ -30,6 +30,22 @@ Gmail -> clean -> Gemini classify/extract -> Markdown/xlsx/Google Sheets -> poli
 - **Telegram** (optional, send-only): at most `max_items` top items with sender, one-line summary and link, then counts and the Sheet link. Codes and long numbers are masked. Also delivers "run failed" and "Google login expired" alerts. To enable: create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env`, set `[telegram] enabled = true`. Failures retry on the next run (dropped after 5 attempts or 48 h) and never block mailbox changes. `--dry-run` prints a preview instead of sending.
 - Order of a normal run: classify all -> SQLite -> Sheet -> mailbox changes (`--apply`, only if nothing failed) -> mark processed -> Telegram.
 
+## Backfill and accuracy evaluation
+
+```
+gmail-digest backfill --days 30 --limit 10   # try a few first; read-only, resumable, Ctrl+C is safe
+gmail-digest backfill --days 30              # fills SQLite + the Sheet; never touches Gmail labels
+gmail-digest eval export --n 100             # adds a stratified sample to a "Golden" tab (append-only)
+# in the Sheet: fix correct_category / correct_urgency / correct_tags (dropdowns) on every row
+gmail-digest eval import                     # validates (errors list sheet row numbers) and saves golden.json
+gmail-digest eval run                        # scores the pipeline, writes eval_report.md, exit 1 if below [eval] thresholds
+```
+
+Gemini answers are cached per (model + prompt + schema), so changing `[[rules]]`, actions or thresholds re-scores instantly
+with no Gemini calls; changing the prompt or categories re-asks Gemini. Unsafe archives (mail the pipeline would archive
+that you marked as needing to stay) and missed urgent mail are reported separately. Golden data and the cache live in
+`%APPDATA%\gmail-digest` (not the repo).
+
 ## Scheduling (Windows Task Scheduler)
 - Register: `powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1` (task `GmailDigestDaily`, daily at `schedule_time` from config (default 08:00; re-run this after changing it), catches up after a missed start, runs only while you are logged in, does not wake the PC). Remove with `scripts\unregister_task.ps1`.
 - Apply mode: `run_daily.bat` has `set "FLAGS="` (digest only). Change it to `set "FLAGS=--apply"` to let the daily run label/star/mark-read per `config/config.toml`.

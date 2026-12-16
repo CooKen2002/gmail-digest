@@ -68,6 +68,7 @@ class FakeSheets:
         self.tabs = {t: {"id": i, "rows": [list(r) for r in rows]} for i, (t, rows) in enumerate((tabs or {}).items(), 1)}
         self.log = []          # (method, tab, valueInputOption)
         self.fail_on = None    # set to a method name to make it raise
+        self.validations = []  # setDataValidation requests received
 
     def _tab(self, rng):
         m = _re.match(r"^'(.+)'!(.+)$", rng)
@@ -88,6 +89,8 @@ class FakeSheets:
                     title = r["addSheet"]["properties"]["title"]
                     assert title not in self.tabs, "duplicate tab"
                     self.tabs[title] = {"id": max([v["id"] for v in self.tabs.values()] + [0]) + 1, "rows": []}
+                elif "setDataValidation" in r:
+                    self.validations.append(r["setDataValidation"])
                 elif "updateSheetProperties" in r:
                     p = r["updateSheetProperties"]["properties"]
                     old = next(t for t, v in self.tabs.items() if v["id"] == p["sheetId"])
@@ -107,6 +110,8 @@ class FakeSheets:
                         return {"values": [rows[0]]} if rows else {}
                     if spec == "A:A":
                         return {"values": [[r[0]] if r else [] for r in rows]} if rows else {}
+                    if _re.fullmatch(r"A:[B-Z]", spec):
+                        return {"values": [list(r) for r in rows]} if rows else {}
                     raise AssertionError(spec)
                 return _Req(go)
 

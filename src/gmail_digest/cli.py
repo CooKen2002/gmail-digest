@@ -31,6 +31,18 @@ def main(argv=None) -> int:
     u = sub.add_parser("undo", help="restore the labels a run changed (preview unless --yes)")
     u.add_argument("run_id")
     u.add_argument("--yes", action="store_true", help="actually restore (default: preview only)")
+    b = sub.add_parser("backfill", help="classify the last N days into the database (read-only, resumable)")
+    b.add_argument("--days", type=int, default=30)
+    b.add_argument("--limit", type=int, help="stop after classifying this many emails (for a trial)")
+    b.add_argument("--no-sheet", action="store_true", help="do not sync the Google Sheet afterwards")
+    ev = sub.add_parser("eval", help="golden-set accuracy tools")
+    evs = ev.add_subparsers(dest="eval_cmd", required=True)
+    ee = evs.add_parser("export", help="write a sample to the Sheet's 'Golden' tab for you to correct")
+    ee.add_argument("--n", type=int, default=100)
+    ee.add_argument("--seed", type=int, default=1)
+    evs.add_parser("import", help="read your corrections from the 'Golden' tab")
+    er = evs.add_parser("run", help="score the current prompt/model/rules against the golden set")
+    er.add_argument("--refresh", action="store_true", help="ignore the raw-answer cache and re-ask Gemini")
     sub.add_parser("auth", help="run OAuth consent flow")
     sub.add_parser("status", help="show recent runs")
     sub.add_parser("mcp", help="start MCP server (stdio)")
@@ -56,6 +68,10 @@ def main(argv=None) -> int:
     from .pipeline import run
     from .state import State
     s = load_settings()
+    if a.cmd == "backfill":
+        return cmd_backfill(a, s)
+    if a.cmd == "eval":
+        return cmd_eval(a, s)
     if a.cmd == "undo":
         from .actions import undo_run
         try:
@@ -99,6 +115,86 @@ def main(argv=None) -> int:
         print("Telegram preview (not sent):\n" + re.sub(r"<[^>]+>", "", res.telegram_text))
     logging.info("run %s ok=%d failed=%d applied=%d", res.run_id, len(res.records), len(res.failures), res.applied)
     return 1 if res.failures else 0
+
+
+def cmd_backfill(a, s) -> int:
+    from .classifier import Classifier
+    from .gmail_client import GmailClient, ReauthRequired
+    from .pipeline import backfill
+    from .state import State
+    try:
+        gmail = GmailClient()
+    except ReauthRequired as ex:
+        print(f"ERROR: {ex}", file=sys.stderr)
+        return 2
+
+    def progress(res, total):
+        if res.classified % 10 == 0:
+            print(f"  {res.classified} classified ({res.already_stored} already stored, {total} in window)", flush=True)
+    res = backfill(s, gmail, Classifier(s), State(), days=a.days, limit=a.limit, sync_sheet=not a.no_sheet, progress=progress)
+    print(f"backfill {a.days}d: {res.classified} classified, {res.already_stored} already stored, "
+          f"{res.excluded} excluded, {len(res.failures)} failed; {res.total} mails in window"
+          + ("; Sheet synced" if res.synced else ""))
+    for f in res.failures[:5]:
+        print(f"  FAILED {f.subject[:50]!r}: {f.error[:100]}")
+    if res.failures:
+        print("  re-run the same command to retry the failed ones (stored mail is skipped)")
+    return 1 if res.failures else 0
+
+
+def cmd_eval(a, s) -> int:
+    from . import evaluation as ev
+    from .classifier import Classifier
+    from .exporters import SheetsSync, build_sheets_service
+    from .gmail_client import GmailClient, ReauthRequired, get_credentials
+    from .state import State
+    try:
+        if a.eval_cmd == "run":
+            clf = Classifier(s)
+            cache = ev.RawCache(ev.prompt_key(s, clf))
+            if a.refresh:
+                cache.clear()
+            res, _, pr = ev.run_eval(s, clf, GmailClient, cache=cache,
+                                     progress=lambda n, t: print(f"  {n}/{t} classified", flush=True) if n % 10 == 0 else None)
+            print(f"{res.n} scored ({pr.cached} cached, {pr.classified} new, {len(pr.failures)} failed)")
+            print(f"category {res.category_acc:.1%} · urgency {res.urgency_acc:.1%} · tags exact {res.tags_exact_acc:.1%} · "
+                  f"unsafe archives {len(res.unsafe_archive)} · urgent missed {len(res.missed_urgent)}")
+            bad = res.verdict(s)
+            print("PASS" if not bad else "FAIL: " + "; ".join(bad))
+            print(f"report: {ev.report_path()}")
+            return 1 if bad else 0
+
+        if not s.sheet_id:
+            raise ev.EvalError("set sheet_id in config/config.toml first (the golden set is edited in your Sheet)")
+        sync = SheetsSync(build_sheets_service(get_credentials()), s.sheet_id)
+        st = State()
+        if a.eval_cmd == "export":
+            rows = st.messages_since(0)
+            if not rows:
+                raise ev.EvalError("no stored mail yet: run `gmail-digest backfill --days 30` first")
+            taken = set(ev.load_golden()) | sync.keys(ev.GOLDEN_TAB)
+            sample = ev.sample_rows(rows, a.n, a.seed, exclude=taken)
+            out = ev.export_golden(sync, sample, s)
+            print(f"{len(rows)} stored mails; exported {out['added']} new rows to the '{ev.GOLDEN_TAB}' tab "
+                  f"({len(taken)} already there or imported)")
+            print("Next: open the tab, fix every wrong correct_category / correct_urgency / correct_tags "
+                  "(dropdowns for the first two; tags comma-separated), scan ALL rows, then run `gmail-digest eval import`.")
+            if len(sample) < a.n:
+                print(f"note: only {len(sample)} un-sampled mails were available; run `backfill` for more history")
+            return 0
+        golden, changed = ev.parse_golden_sheet(sync.read_all(ev.GOLDEN_TAB, "L"), s, st)
+        merged = {**ev.load_golden(), **golden}
+        ev.save_golden(merged)
+        print(f"imported {len(golden)} rows ({changed} corrected by you); golden set now has {len(merged)} emails")
+        if golden and not changed:
+            print("WARNING: you changed nothing. If you did not review every row, the score will flatter the pipeline.")
+        return 0
+    except ReauthRequired as ex:
+        print(f"ERROR: {ex}", file=sys.stderr)
+        return 2
+    except ev.EvalError as ex:
+        print(f"ERROR: {ex}", file=sys.stderr)
+        return 4
 
 
 if __name__ == "__main__":

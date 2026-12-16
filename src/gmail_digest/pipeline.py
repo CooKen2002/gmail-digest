@@ -125,3 +125,65 @@ def run(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *
         res.telegram_text = dg.render_telegram(d, sheet_url(settings), res.apply_stats)
         notifier.send(res.run_id, "digest", res.telegram_text)
     return res
+
+
+# ---------------------------------------------------------------------------------------------- backfill
+@dataclass
+class BackfillResult:
+    run_id: str = ""
+    classified: int = 0
+    already_stored: int = 0
+    excluded: int = 0
+    failures: list[Failure] = field(default_factory=list)
+    synced: bool = False
+    total: int = 0
+
+
+def backfill(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *, days: int = 30,
+             limit: int | None = None, sheets=None, creds=None, sync_sheet: bool = True, progress=None,
+             now: int | None = None) -> BackfillResult:
+    """Classify the last `days` of mail into SQLite. READ-ONLY for the mailbox: no labels, no archiving,
+    no Telegram, no watermark change. Each email is saved the moment it is classified, so an interrupted or
+    crashed backfill loses nothing and a re-run continues where it stopped (stored mail is not re-classified;
+    failed mail is retried)."""
+    started = now or int(time.time())
+    res = BackfillResult(run_id=state.start_run())
+    status = "backfill"
+    try:
+        ids = gmail.list_ids(build_query(settings, started - days * 86400, None))
+        res.total = len(ids)
+        for mid in ids:
+            if limit is not None and res.classified >= limit:
+                break
+            if state.get_message(mid):
+                res.already_stored += 1
+                continue
+            e = gmail.get_email(mid, settings.max_body_chars)
+            if any(s.lower() in e.sender.lower() for s in settings.excluded_senders):
+                state.mark_processed([mid], res.run_id)
+                res.excluded += 1
+                continue
+            try:
+                row = {**clf.classify(e).to_row(e, "", settings.model), "run_id": res.run_id}
+            except Exception as ex:
+                res.failures.append(Failure(message_id=mid, subject=e.subject, internal_ts=e.internal_ts, error=str(ex)[:300]))
+                continue
+            state.upsert_message(row)
+            state.mark_processed([mid], res.run_id)
+            res.classified += 1
+            if progress:
+                progress(res, len(ids))
+        window_rows = state.messages_since(started - days * 86400)   # includes rows saved by an earlier, interrupted run
+        if sync_sheet and settings.sheet_id and window_rows:
+            exporters.sync_sheets(
+                sheets or exporters.build_sheets_service(creds or gmail.creds), settings.sheet_id, settings, window_rows,
+                dg.TODAY_HEADER, _today_rows(settings, state, [], started), load_all=lambda: state.messages_since(0))
+            res.synced = True
+        if res.failures:
+            status = "backfill-partial"
+    except BaseException:
+        status = "backfill-interrupted"
+        raise
+    finally:
+        state.finish_run(res.run_id, status, res.classified, len(res.failures))
+    return res

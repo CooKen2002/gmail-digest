@@ -65,20 +65,25 @@ class Classifier:
         if wait > 0:
             time.sleep(wait)
         self._last = time.time()
-        self._system = self._system or build_system(self.s)
         r = self._get_client().models.generate_content(
             model=self.s.model, contents=build_prompt(e),
             config=types.GenerateContentConfig(
-                system_instruction=self._system, response_mime_type="application/json",
+                system_instruction=self.system_prompt, response_mime_type="application/json",
                 response_schema=self.schema, temperature=0),
         )
         return self.schema.model_validate_json(r.text).model_dump(mode="json")
 
     def classify(self, e: Email) -> Classified:
-        raw = self._raw(e)
-        return postprocess(e, raw, self.s)
+        return postprocess(e, self.raw(e), self.s)
 
-    def _raw(self, e: Email) -> dict:
+    @property
+    def system_prompt(self) -> str:
+        self._system = self._system or build_system(self.s)
+        return self._system
+
+    def raw(self, e: Email) -> dict:
+        """The validated model answer BEFORE deterministic post-processing (what eval caches)."""
+
         last: Exception | None = None
         for attempt in range(self.s.max_retries):
             try:
