@@ -31,3 +31,21 @@ remove_labels = []
 [policy."Personal / Other"]
 add_labels = ["AI/Other"]
 remove_labels = []
+
+# Deterministic overrides (first match wins; run after the LLM). field = sender | subject
+[[rules]]
+field = "subject"
+pattern = "verify your email|verification code|one-time|\\bOTP\\b|mã xác"
+category = "Notifications / Newsletters"
+clear_actions = true
+
+[[rules]]
+field = "subject"
+pattern = "security alert|new sign-in|new login|password (was )?(changed|reset)|OAuth application|third-party .* (added|authorized)|suspicious"
+category = "Work / Action required"
+
+[[rules]]
+field = "sender"
+pattern = "pinterest\\.com"
+category = "Notifications / Newsletters"
+clear_actions = true

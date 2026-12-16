@@ -49,6 +49,7 @@ class Settings:
     max_apply_messages: int = 50
     plan_ttl_minutes: int = 60
     policy: dict[str, Policy] = field(default_factory=dict)
+    rules: list[dict] = field(default_factory=list)
 
     @property
     def base_query(self) -> str:
@@ -63,4 +64,4 @@ def load_settings(path: Path | None = None) -> Settings:
     policy = {k: Policy(**v) for k, v in raw.get("policy", {}).items()}
     for p in policy.values():
         p.validate()
-    return Settings(**g, **m, policy=policy)
+    return Settings(**g, **m, policy=policy, rules=raw.get("rules", []))

@@ -27,6 +27,7 @@ def main(argv=None) -> int:
     r.add_argument("--before")
     r.add_argument("--apply", action="store_true", help="apply mailbox policy after a fully successful run")
     r.add_argument("--dry-run", action="store_true", help="local files only; no Sheets, state or mutations")
+    r.add_argument("--include-processed", action="store_true", help="with --dry-run: re-classify already processed mail")
     sub.add_parser("auth", help="run OAuth consent flow")
     sub.add_parser("status", help="show recent runs")
     sub.add_parser("mcp", help="start MCP server (stdio)")
@@ -59,7 +60,7 @@ def main(argv=None) -> int:
         print(f"ERROR: {ex}", file=sys.stderr)
         return 2
     res = run(s, gmail, Classifier(s), State(), after=parse_when(a.after), before=parse_when(a.before),
-              apply=a.apply, dry_run=a.dry_run)
+              apply=a.apply, dry_run=a.dry_run, include_processed=a.include_processed)
     print(f"{len(res.records)} processed, {len(res.failures)} failed, {res.applied} mutated -> {res.md_path}")
     logging.info("run %s ok=%d failed=%d applied=%d", res.run_id, len(res.records), len(res.failures), res.applied)
     return 1 if res.failures else 0

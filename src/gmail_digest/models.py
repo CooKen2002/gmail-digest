@@ -5,6 +5,8 @@ from enum import Enum
 
 from pydantic import BaseModel, Field, field_validator
 
+from .cleaning import clean_url, redact_secrets
+
 
 class Category(str, Enum):
     WORK = "Work / Action required"
@@ -23,7 +25,7 @@ class Job(BaseModel):
     @field_validator("link")
     @classmethod
     def _http_only(cls, v):
-        return v if v and v.lower().startswith(("http://", "https://")) else None
+        return clean_url(v) if v and v.lower().startswith(("http://", "https://")) else None
 
 
 class Extraction(BaseModel):
@@ -44,7 +46,17 @@ class Extraction(BaseModel):
     @field_validator("link")
     @classmethod
     def _http_only(cls, v):
-        return v if v and v.lower().startswith(("http://", "https://")) else None
+        return clean_url(v) if v and v.lower().startswith(("http://", "https://")) else None
+
+    @field_validator("summary", "deadline", mode="before")
+    @classmethod
+    def _redact(cls, v):
+        return redact_secrets(v) if isinstance(v, str) else v
+
+    @field_validator("action_items", mode="before")
+    @classmethod
+    def _redact_list(cls, v):
+        return [redact_secrets(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v
 
 
 class Email(BaseModel):

@@ -139,3 +139,35 @@ def test_noninteractive_auth_fails_fast(tmp_path, monkeypatch):
     monkeypatch.setenv("GMAIL_DIGEST_HOME", str(tmp_path))
     with pytest.raises(gmail_client.ReauthRequired):
         gmail_client.get_credentials()
+
+
+def test_redaction_and_url_cleaning():
+    from gmail_digest.cleaning import clean_url, redact_secrets
+    assert "277647" not in redact_secrets("Enter the verification code 277647 in your browser")
+    assert "123456" not in redact_secrets("123456 is your verification code")
+    assert clean_url("https://www.linkedin.com/comm/jobs/view/4501419089/?trackingId=x&refId=y") == "https://www.linkedin.com/jobs/view/4501419089/"
+    assert clean_url("https://a.com/p?id=1&utm_source=z&fbclid=q") == "https://a.com/p?id=1"
+    x = Extraction(category=Category.WORK, summary="code 998877 needed", action_items=["Enter code 998877"])
+    assert "998877" not in x.summary and "998877" not in x.action_items[0]
+
+
+def test_rules_override_llm_category(settings):
+    from gmail_digest.classifier import apply_rules
+    wrong = Extraction(category=Category.WORK, summary="s", action_items=["Enter code"], deadline="15 minutes")
+    r = apply_rules(mk_email(1, "Verify your email address"), wrong, settings.rules)
+    assert r.category == Category.NEWS and r.action_items == [] and r.deadline is None
+    news = Extraction(category=Category.NEWS, summary="s")
+    r = apply_rules(mk_email(2, "[GitHub] A third-party OAuth application has been added to your account"), news, settings.rules)
+    assert r.category == Category.WORK
+    assert apply_rules(mk_email(3, "hello"), news, settings.rules).category == Category.NEWS
+
+
+def test_feed_posts_are_not_jobs_and_empty_jobs_demote(settings):
+    from gmail_digest.classifier import apply_rules
+    x = Extraction(category=Category.JOBS, summary="s", jobs=[
+        Job(title="Feed", link="https://www.linkedin.com/feed/update/urn:li:activity:1"),
+        Job(title="Real", link="https://www.linkedin.com/jobs/view/1/")])
+    r = apply_rules(mk_email(1, "recently posted"), x, settings.rules)
+    assert [j.title for j in r.jobs] == ["Real"] and r.category == Category.JOBS
+    only_feed = Extraction(category=Category.JOBS, summary="s", jobs=[Job(title="F", link="https://x.com/feed/1")])
+    assert apply_rules(mk_email(2, "x"), only_feed, settings.rules).category == Category.NEWS

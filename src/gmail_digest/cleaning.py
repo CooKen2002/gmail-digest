@@ -39,3 +39,34 @@ def clean_body(text: str, *, is_html: bool, max_chars: int = 8000) -> str:
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     text = re.sub(r"[ \t]{2,}", " ", text)
     return text[:max_chars]
+
+
+# ---- redaction / link hygiene (deterministic) -------------------------------
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+_CODE = re.compile(r"(?i)\b(code|otp|pin|passcode|password|mã)\b([^\n\d]{0,30})(\d{4,8})\b")
+_CODE_REV = re.compile(r"(?i)\b(\d{4,8})\b(\s*(?:is|=|:)?\s*(?:your|the)?\s*(?:verification|login|security|one-time)\s*code)")
+_TRACKING = {"trackingid", "refid", "lipi", "midtoken", "midsig", "trk", "trkemail", "eid", "otptoken",
+             "gclid", "fbclid", "mc_cid", "mc_eid", "highlightedupdateurn", "showcommentbox", "origin"}
+
+
+def redact_secrets(text: str) -> str:
+    text = _CODE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED]", text)
+    return _CODE_REV.sub(lambda m: f"[REDACTED]{m.group(2)}", text)
+
+
+def clean_url(url: str | None) -> str | None:
+    """Strip tracking params; canonicalize LinkedIn job links to /jobs/view/<id>."""
+    if not url:
+        return url
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return url
+    host = u.netloc.lower()
+    if host.endswith("linkedin.com"):
+        m = re.search(r"/jobs/view/(\d+)", u.path)
+        if m:
+            return f"https://www.linkedin.com/jobs/view/{m.group(1)}/"
+    q = [(k, v) for k, v in parse_qsl(u.query) if k.lower() not in _TRACKING and not k.lower().startswith("utm_")]
+    return urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), ""))

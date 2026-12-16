@@ -52,7 +52,7 @@ def collect(settings: Settings, gmail: GmailClient, clf: Classifier, state: Stat
 
 def run(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *,
         after: int | None = None, before: int | None = None, apply: bool = False,
-        dry_run: bool = False, out_dir: Path | None = None, creds=None) -> RunResult:
+        dry_run: bool = False, include_processed: bool = False, out_dir: Path | None = None, creds=None) -> RunResult:
     """dry_run: no Sheets, no state commit, no mutations. apply: mutate only if zero failures."""
     started = int(time.time())
     explicit = after is not None
@@ -60,7 +60,8 @@ def run(settings: Settings, gmail: GmailClient, clf: Classifier, state: State, *
     res = RunResult(window=(after, before or started))
     res.run_id = state.start_run()
     try:
-        res.records, res.failures, skipped = collect(settings, gmail, clf, state, after, before)
+        res.records, res.failures, skipped = collect(settings, gmail, clf, state, after, before,
+                                                  skip_processed=not (dry_run and include_processed))
         out = (out_dir or PROJECT_ROOT / "digests")
         stamp = datetime.fromtimestamp(started).strftime("%Y-%m-%d_%H%M")
         res.md_path = out / f"{stamp}.md"
