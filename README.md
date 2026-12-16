@@ -16,7 +16,11 @@ Gmail -> clean -> Gemini classify/extract -> Markdown/xlsx/Google Sheets -> poli
 - `gmail-digest run` — Sheets + state, no mailbox changes
 - `gmail-digest run --apply` — also apply the category policy (only if zero failures)
 - `gmail-digest status` | `gmail-digest mcp`
-- Schedule: Task Scheduler -> `run_daily.bat` at 08:00, enable "Run task as soon as possible after a scheduled start is missed".
+
+## Scheduling (Windows Task Scheduler)
+- Register: `powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1` (task `GmailDigestDaily`, daily 08:00, catches up after a missed start, runs only while you are logged in, does not wake the PC). Remove with `scripts\unregister_task.ps1`.
+- Apply mode: `run_daily.bat` has `set "FLAGS="` (digest only). Change it to `set "FLAGS=--apply"` to let the daily run label/star/mark-read per `config/config.toml`.
+- Logs: `logs\task.log`; `gmail-digest status` lists recent runs. Exit code 2 = Google login expired (popup appears) -> run `gmail-digest auth` (about weekly in Testing mode); 1 = some emails failed (no mailbox changes that run).
 
 ## MCP client config
 `{"mcpServers":{"gmail-digest":{"command":"E:\workspace\Cuong\learn-claude\.venv\Scripts\gmail-digest.exe","args":["mcp"]}}}`
