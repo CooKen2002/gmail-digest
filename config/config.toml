@@ -1,0 +1,33 @@
+[general]
+model = "gemini-2.5-flash"      # verify current model id in Google docs before first run
+max_body_chars = 8000
+min_seconds_between_llm_calls = 6.5   # free tier ~10 RPM
+max_retries = 3
+gmail_query_extra = ""                # e.g. "label:inbox"
+excluded_senders = []                 # never sent to the LLM
+sheet_id = ""                         # Google Sheet id for upserts (empty = skip Sheets)
+
+[mcp]
+max_apply_messages = 50
+plan_ttl_minutes = 60
+
+# Deterministic action policy: category -> Gmail changes. The LLM never picks these.
+[policy."Work / Action required"]
+add_labels = ["AI/Work", "STARRED"]
+remove_labels = []
+
+[policy."Invoices / Billing"]
+add_labels = ["AI/Invoices", "IMPORTANT"]
+remove_labels = []
+
+[policy."Notifications / Newsletters"]
+add_labels = ["AI/Newsletters"]
+remove_labels = ["UNREAD"]
+
+[policy."Jobs / Hiring"]
+add_labels = ["AI/Jobs"]
+remove_labels = []
+
+[policy."Personal / Other"]
+add_labels = ["AI/Other"]
+remove_labels = []

@@ -1,0 +1,10 @@
+.env
+credentials.json
+token.json
+*.db
+logs/
+digests/
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/

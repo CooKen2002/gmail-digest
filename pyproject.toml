@@ -1,0 +1,33 @@
+[project]
+name = "gmail-digest"
+version = "0.1.0"
+description = "Gmail ingestion, Gemini classification/extraction, digest export and gated MCP tools"
+requires-python = ">=3.10"
+dependencies = [
+  "google-api-python-client>=2.140",
+  "google-auth-oauthlib>=1.2",
+  "google-genai>=1.0",
+  "pydantic>=2.7",
+  "mcp>=1.2,<2",
+  "openpyxl>=3.1",
+  "beautifulsoup4>=4.12",
+  "python-dotenv>=1.0",
+  "tomli>=2.0; python_version<'3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+gmail-digest = "gmail_digest.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
