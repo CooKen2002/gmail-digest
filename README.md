@@ -53,7 +53,8 @@ that you marked as needing to stay) and missed urgent mail are reported separate
 
 ## MCP client config
 `{"mcpServers":{"gmail-digest":{"command":"E:\workspace\Cuong\learn-claude\.venv\Scripts\gmail-digest.exe","args":["mcp"]}}}`
-Tools: fetch_and_classify, generate_digest, preview_actions -> apply_actions(plan_id) (cap 50, 60 min expiry, single use, audited).
+Read tools query the local SQLite store only (no Gmail/Gemini call, no email bodies): `search_messages` (text, category, urgency, tag, days), `generate_digest`, `get_thread`, `recent_runs`. Run `gmail-digest run` or `backfill` first so there is data to query.
+Write path: `preview_actions` -> `apply_actions(plan_id)` (plan uses each message's current Gmail labels; cap 50, 60 min expiry, single use, audited; revert with `gmail-digest undo`).
 
 ## Tests
 `pytest` (fakes only, no network).

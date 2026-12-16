@@ -98,6 +98,26 @@ class State:
     def messages_since(self, ts: int) -> list[dict]:
         return self._msg_rows("WHERE internal_ts>=? ORDER BY internal_ts DESC", (ts,))
 
+    def search_messages(self, text: str = "", category: str = "", urgency: str = "", tag: str = "",
+                        since_ts: int = 0, limit: int = 20) -> list[dict]:
+        """Filter stored rows. `text` matches subject/sender/summary (LIKE wildcards escaped)."""
+        where, args = ["internal_ts>=?"], [since_ts]
+        if text:
+            esc = text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            where.append("(subject LIKE ? ESCAPE '!' OR sender LIKE ? ESCAPE '!' OR summary LIKE ? ESCAPE '!')")
+            args += [f"%{esc}%"] * 3
+        if category:
+            where.append("category=?"); args.append(category)
+        if urgency:
+            where.append("urgency=?"); args.append(urgency)
+        if tag:
+            where.append("tags LIKE ?"); args.append(f'%{json.dumps(tag)}%')
+        return self._msg_rows("WHERE " + " AND ".join(where) + " ORDER BY internal_ts DESC LIMIT ?",
+                              (*args, max(1, min(limit, 100))))
+
+    def thread_messages(self, thread_id: str) -> list[dict]:
+        return self._msg_rows("WHERE thread_id=? ORDER BY internal_ts", (thread_id,))
+
     def messages_for_run(self, run_id: str) -> list[dict]:
         return self._msg_rows("WHERE run_id=? ORDER BY internal_ts DESC", (run_id,))
 
